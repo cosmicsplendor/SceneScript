@@ -343,6 +343,7 @@ export const RaceScene: React.FC<{
 				clip: THREE.AnimationClip;
 				durationFrames: number;
 				loop: boolean;
+				segment?: { offset: number; duration: number; speed: number };
 			};
 		}>;
 		modelStates: Map<string, DynamicModel>;
@@ -676,6 +677,7 @@ export const RaceScene: React.FC<{
 						clip: THREE.AnimationClip;
 						durationFrames: number;
 						loop: boolean;
+						segment?: { offset: number; duration: number; speed: number };
 					} | undefined;
 					const animationIndex = modelDef.Initial.animationIndex;
 					if (animationIndex !== undefined) {
@@ -686,9 +688,38 @@ export const RaceScene: React.FC<{
 							);
 						}
 						const clip = sourceModel.animations[animationIndex];
-						const durationFrames = modelDef.Initial.duration ?? clip.duration * fps;
+						const initial = modelDef.Initial;
+						const hasSegmentSettings =
+							initial.animationOffset !== undefined ||
+							initial.animationDuration !== undefined ||
+							initial.animationSpeed !== undefined;
+						let durationFrames = initial.duration ?? clip.duration * fps;
+						let segment: { offset: number; duration: number; speed: number } | undefined;
+						if (hasSegmentSettings) {
+							if (initial.duration !== undefined) {
+								throw new Error(
+									`Model instance "${modelId}" cannot combine legacy duration with normalized animation settings.`
+								);
+							}
+							const offset = initial.animationOffset ?? 0;
+							const duration = initial.animationDuration ?? (1 - offset);
+							const speed = initial.animationSpeed ?? 1;
+							if (!Number.isFinite(offset) || offset < 0 || offset >= 1) {
+								throw new Error(`Model instance "${modelId}" animationOffset must be in [0, 1).`);
+							}
+							if (!Number.isFinite(duration) || duration <= 0 || offset + duration > 1 + 1e-9) {
+								throw new Error(
+									`Model instance "${modelId}" animationDuration must be positive and fit between animationOffset and 1.`
+								);
+							}
+							if (!Number.isFinite(speed) || speed <= 0) {
+								throw new Error(`Model instance "${modelId}" animationSpeed must be a positive number.`);
+							}
+							segment = { offset, duration, speed };
+							durationFrames = clip.duration * fps * duration / speed;
+						}
 						if (!Number.isFinite(durationFrames) || durationFrames <= 0) {
-							throw new Error(`Model instance "${modelId}" animation duration must be a positive number of Remotion frames.`);
+							throw new Error(`Model instance "${modelId}" animation duration must be positive.`);
 						}
 						const mixer = new THREE.AnimationMixer(group);
 						const action = mixer.clipAction(clip);
@@ -702,9 +733,16 @@ export const RaceScene: React.FC<{
 							clip,
 							durationFrames,
 							loop,
+							segment,
 						};
-					} else if (modelDef.Initial.duration !== undefined || modelDef.Initial.loop !== undefined) {
-						throw new Error(`Model instance "${modelId}" must set animationIndex to use duration or loop.`);
+					} else if (
+						modelDef.Initial.duration !== undefined ||
+						modelDef.Initial.animationOffset !== undefined ||
+						modelDef.Initial.animationDuration !== undefined ||
+						modelDef.Initial.animationSpeed !== undefined ||
+						modelDef.Initial.loop !== undefined
+					) {
+						throw new Error(`Model instance "${modelId}" must set animationIndex to use animation playback settings.`);
 					}
 					models.set(modelId, { group, meshes: modelMeshes, materials: modelMaterials, animation });
 
@@ -1006,8 +1044,16 @@ export const RaceScene: React.FC<{
 				material.depthWrite = alpha < 1 ? false : depthWrite;
 			}
 			if (model.animation) {
-				const { mixer, action, clip, durationFrames, loop } = model.animation;
+				const { mixer, action, clip, durationFrames, loop, segment } = model.animation;
 				const elapsedFrames = Math.max(0, state.animationFrame);
+				if (segment) {
+					const elapsedClipFraction = elapsedFrames / fps * segment.speed / clip.duration;
+					const segmentProgress = loop
+						? elapsedClipFraction % segment.duration
+						: Math.min(elapsedClipFraction, segment.duration);
+					mixer.setTime(clip.duration * (segment.offset + segmentProgress));
+					continue;
+				}
 				const progress = loop
 					? (elapsedFrames % durationFrames) / durationFrames
 					: Math.min(elapsedFrames / durationFrames, 1);

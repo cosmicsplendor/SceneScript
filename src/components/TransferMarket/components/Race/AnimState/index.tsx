@@ -106,6 +106,9 @@ export interface ModelInitial {
   flip?: boolean;
   animationIndex?: number;
   duration?: number;
+  animationOffset?: number;
+  animationDuration?: number;
+  animationSpeed?: number;
   loop?: boolean;
 }
 

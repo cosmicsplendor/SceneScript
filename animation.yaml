@@ -1,8 +1,8 @@
 Clips:
-  Looking:
+  Pushing:
     FrameDuration: 0.15
-    Prefix: looking
-    Frames: [ 2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40]
+    Prefix: pushing
+    Frames: [ 1, 2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 39, 38, 37]
     Playback: Once
   Door:
     FrameDuration: 0.075
@@ -81,7 +81,7 @@ Clips:
     Playback: Loop
 Models:
   house: models/house.glb
-  eagles: models/eagles.glb
+  wolf: models/wolf.glb
 Modifiers:
   ChairFidget_Rotation:
       Type: Sequence
@@ -275,29 +275,29 @@ Modifiers:
 XOffset: 100
 ZOffset: 500
 ORIGIN_Y: 0.3
-StartSequence: NewCowRanch5
+StartSequence: then
 # EndSequence: Flashback
 BillBoard: false
 HidePrevious: true
 NoGen: false
 FOV: 120
-FogFactor: 0
+FogFactor: 9
 FogColor: "#000000"
 background: utah_bg.jpg
 # background: sunrise1.png
 cameraOrientation: { x: 0, y: 0, z: 0 }   # pitch, yaw, roll in degrees
-# Terrain:
-#   # Terrain values use the same scene units as the camera and actors.
-#   position: { x: 0, y: 1025, z: 1000 }
-#   size: { x: 640, z: 56000 }
-#   segments: 128
-#   lowPoly: true
-#   wireframe: false          # turn off once you see it
-#   repeat: 160
-#   baseTexture: textures/desert_ground.png
-#   hillTexture: textures/desert_ground.png
-#   heightFn: "0"
-#   blendFn: "0"
+Terrain:
+  # Terrain values use the same scene units as the camera and actors.
+  position: { x: 0, y: 1025, z: 1000 }
+  size: { x: 640, z: 56000 }
+  segments: 128
+  lowPoly: true
+  wireframe: false          # turn off once you see it
+  repeat: 160
+  baseTexture: textures/desert_ground.png
+  hillTexture: textures/desert_ground.png
+  heightFn: "0"
+  blendFn: "0"
   # heightFn: >
   #   (d => 5000 * Math.pow(1 - smoothstep(3000, 54000, d), 1.6)
   #       - 900 * (1 - smoothstep(0, 3000, d)))(Math.hypot(x * 333.3, z - 30000))
@@ -310,146 +310,54 @@ cameraOrientation: { x: 0, y: 0, z: 0 }   # pitch, yaw, roll in degrees
   #   * (2520 + 540 * Math.sin(x * 0.4) * Math.cos(z * 0.0012))
   # blendFn: "smoothstep(180, 900, y)"
 Sequence:
-  - EventID: NewCowRanch
+  - EventID: truck
     Duration: 285
     Normalize: true
     ORIGIN_Y: 0.5
     Camera:
       Keyframes:
         0:
-          x: 88
-          y: 2500
-          z: 22800
-          fov: 100
-          Easing: { Position: expoOut}
-        
-        0.7:
-          x: 65
-          y: 5500
-          z: 22800
-          fov: 100
-  - EventID: NewCowRanch1
+          x: 0
+          y: 4050
+          z: -1000
+          fov: 130
+        0.9:
+          x: 0
+          y: 4050
+          z: -1020
+          fov: 130
+          Easing: 
+            Position: { expoInOut }
+  - EventID: then
     Duration: 285
     Normalize: true
     ORIGIN_Y: 0.5
     Camera:
       Keyframes:
         0:
-          x: 88
-          y: 2500
-          z: 23800
-          fov: 100
-        1.9:
-          x: 88
-          y: 9000
-          z: 23900
-          fov: 100
-  - EventID: NewCowRanch2
-    Duration: 400
-    Normalize: true
-    ORIGIN_Y: 0.5
-    Camera:
-      Keyframes:
-        0:
-          x: 77
-          y: 3100
-          z: 23800
-          fov: 115
-        1.5:
-          x: 77
-          y: 3700
-          z: 24800
-          fov: 115
+          x: 20
+          y: 4050
+          z: 4000
+          fov: 130
+        2:
+          x: 20
+          y: 4050
+          z: 4000
+          fov: 130
     Models:
-      # - ID: houseInstance
-      #   Initial:
-      #     name: house
-      #     position: { x: 80.5, y: 2250, z: 35390 }
-      #     rotation: { x: 0, y: 180, z: 0 }
-      #     scale: 1000
-      #     alpha: 1
-      #     flip: false
-    Generators:
-      # - IDPrefix: bbbr
-      #   Count: 60
-      #   Variables: { x: -575 + (i%20)* 30, y: 3000 + Math.floor(i/20) * 4000, z: 104390 }
-      #   Initial: { pos: { x: vars.x, y: vars.y, z: vars.z }, frame: barbedWire, scale: 50, overlay: "#aaaaaa" }
+      - ID: wolfInstance
+        Initial:
+          name: wolf
+          position: { x: 0, y: 2250, z: 10000 }
+          rotation: { x: 0, y: 90, z: 0 }
+          scale: 6000
+          alpha: 1
+          flip: false
+          animationIndex: 0
+          animationOffset: 0.45      # Start at 20% of the GLB clip
+          animationDuration: 0.175   # Play a 25% segment
+          animationSpeed: 1         # 1 = natural speed; 6 = six times as fast
+          loop: false
     Objects:
-      # - ID: barbedWire1
-      #   Initial: { pos: {x: 70, y: 2500, z: 24390}, frame: barbedWire, scale: 15, overlay: "#555555"}
-      #   Keyframes:
-      #     - Time: 0
-      #       Position: {x: 66, y: 2500, z: 24390}
-      #     - Time: 2.75
-      #       Position: {x: 73, y: 2500, z: 24390}
-      # - ID: fense
-      #   Initial: { pos: {x: 70, y: 0, z: 24390}, frame: fense, scale: 11.5, overlay: "#555555"}
-      #   Keyframes:
-      #     - Time: 0
-      #       Position: {x: 70, y: 0, z: 24390}
-      #     - Time: 2.75
-      #       Position: {x: 77, y: 0, z: 24390}
-      # - ID: shermanIdle
-      #   Initial: { pos: {x: 30, y: 0, z: 26390}, frame: sage, scale: 30, Clip: ShermanIdle2}
-      #   Keyframes:
-      #     - Time: 0
-      #       Position: {x: 65, y: 0, z: 26390}
-      #     - Time: 2.75
-      #       Position: {x: 70, y: 0, z: 26390}
-  - EventID: NewCowRanch3
-    Duration: 285
-    Normalize: true
-    ORIGIN_Y: 0.5
-    Camera:
-      Keyframes:
-        0:
-          x: 0
-          y: 1750
-          z: 0
-          fov: 115
-        1.5:
-          x: 0
-          y: 1800
-          z: -10
-          fov: 116
-  - EventID: NewCowRanch4
-    Duration: 285
-    Normalize: true
-    ORIGIN_Y: 0.5
-    Camera:
-      Keyframes:
-        0:
-          x: 0
-          y: 1750
-          z: 0
-          fov: 115
-        2.5:
-          x: 0
-          y: 1750
-          z: 0
-          fov: 115
-  - EventID: NewCowRanch5
-    Duration: 285
-    Normalize: true
-    ORIGIN_Y: 0.5
-    Camera:
-      Keyframes:
-        0:
-          x: 0
-          y: 1750
-          z: 0
-          fov: 115
-        1.5:
-          x: 0
-          y: 1750
-          z: 0
-          fov: 115
-    DynamicObjects:
-      - IDPrefix: grass
-        Seed: 100
-        Count: 100
-        Variables:
-          x: rndRange(-10, 10)
-          y: 100
-          z: rndRange(500, 2500)
-        Initial: { pos: { x: vars.x, y: vars.y, z: vars.z }, scale: 10, frame: grass00}
+      - ID: truckFacade
+        Initial: { pos: { x: 0, y: 0, z: 5000 }, scale: 1, rotation: { x: 0, y: 0, z: 0 }, alpha: 1, flip: false, frame: truckFacade }
