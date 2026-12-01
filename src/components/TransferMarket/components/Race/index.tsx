@@ -692,15 +692,16 @@ export const RaceScene: React.FC<{
 						}
 						const mixer = new THREE.AnimationMixer(group);
 						const action = mixer.clipAction(clip);
-						action.setLoop(THREE.LoopOnce, 1);
-						action.clampWhenFinished = true;
+						const loop = modelDef.Initial.loop ?? true;
+						action.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
+						action.clampWhenFinished = !loop;
 						action.play();
 						animation = {
 							mixer,
 							action,
 							clip,
 							durationFrames,
-							loop: modelDef.Initial.loop ?? true,
+							loop,
 						};
 					} else if (modelDef.Initial.duration !== undefined || modelDef.Initial.loop !== undefined) {
 						throw new Error(`Model instance "${modelId}" must set animationIndex to use duration or loop.`);
@@ -905,6 +906,18 @@ export const RaceScene: React.FC<{
 
 			mesh.position.set(actorX_3d, actorY_3d, actorZ_3d);
 
+			const localRotation = new THREE.Quaternion().setFromEuler(new THREE.Euler(
+				actor.rotation3d.x || 0,
+				actor.rotation3d.y || 0,
+				(actor.rotation3d.z || 0) - actor.rotation * Math.PI / 180,
+				'YXZ'
+			));
+			if (actor.billboard ?? animationData.Billboard ?? false) {
+				mesh.quaternion.copy(cameraBillboardQuaternion).multiply(localRotation);
+			} else {
+				mesh.quaternion.copy(localRotation);
+			}
+
 			// Material properties
 			material.opacity = Math.max(0, Math.min(1, actor.alpha !== undefined ? actor.alpha : 1));
 			material.color.set(actor.overlay ?? 0xffffff);
@@ -998,7 +1011,6 @@ export const RaceScene: React.FC<{
 				const progress = loop
 					? (elapsedFrames % durationFrames) / durationFrames
 					: Math.min(elapsedFrames / durationFrames, 1);
-				action.reset().play();
 				mixer.setTime(clip.duration * progress);
 			}
 		}

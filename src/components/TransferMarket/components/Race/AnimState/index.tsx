@@ -183,6 +183,7 @@ interface DynamicObject {
   frame: string;
   flip: boolean;
   rotation: number;
+  rotation3d: { x: number; y: number; z: number };
   maskFrame?: string;
   BlendMode?: "Screen" | "Normal",
   maskDest?: { x: number; y: number; width: number; height: number };
@@ -327,7 +328,7 @@ export class AnimationState {
       for (const modelDef of event.Models) {
         const model = this.models.get(modelDef.ID);
         if (!model) continue;
-        this.updateModel(model, modelDef, event, progress);
+        this.updateModel(model, modelDef, event, progress, localFrame);
       }
     }
 
@@ -499,6 +500,31 @@ export class AnimationState {
     } else {
       actor.rotation = initialRot + totalOffsets.rotation;
     }
+
+    const initialRotation3d = typeof objDef.Initial?.rotation === 'object'
+      ? objDef.Initial.rotation
+      : undefined;
+    const rotationX = interpolatePropertyMultiTrack(
+      tracks,
+      progress,
+      kf => typeof kf.Rotation === 'object' && kf.Rotation !== null ? kf.Rotation.x : undefined,
+      kf => kf.Easing?.Rotation
+    ) ?? initialRotation3d?.x ?? actor.rotation3d.x * 180 / Math.PI;
+    const rotationY = interpolatePropertyMultiTrack(
+      tracks,
+      progress,
+      kf => typeof kf.Rotation === 'object' && kf.Rotation !== null ? kf.Rotation.y : undefined,
+      kf => kf.Easing?.Rotation
+    ) ?? initialRotation3d?.y ?? actor.rotation3d.y * 180 / Math.PI;
+    const rotationZ = interpolatePropertyMultiTrack(
+      tracks,
+      progress,
+      kf => typeof kf.Rotation === 'object' && kf.Rotation !== null ? kf.Rotation.z : undefined,
+      kf => kf.Easing?.Rotation
+    ) ?? initialRotation3d?.z ?? actor.rotation3d.z * 180 / Math.PI;
+    actor.rotation3d.x = rotationX * Math.PI / 180;
+    actor.rotation3d.y = rotationY * Math.PI / 180;
+    actor.rotation3d.z = rotationZ * Math.PI / 180;
 
     // --- FLIP ---
     let flip = getLastKnownValueMultiTrack(tracks, progress, kf => kf.Flip);
