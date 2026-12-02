@@ -8,6 +8,7 @@ import {
 import rawAnimationData from './../../../../../animation.yaml';
 import React, { useEffect, useRef, useState, useLayoutEffect } from 'react';
 import * as THREE from 'three';
+import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils';
 import { buildTerrain } from "./buildTerrain"
@@ -396,14 +397,26 @@ export const RaceScene: React.FC<{
 
 				const { image, metaData: atlasMetaData, imgWidth, imgHeight } = assets;
 				const modelLoader = new GLTFLoader();
+				const fbxLoader = new FBXLoader();
 				const modelEntries = Object.entries(animationData.Models || {});
 				const loadedModels = new Map<string, { scene: THREE.Group; animations: THREE.AnimationClip[] }>();
 				await Promise.all(modelEntries.map(async ([modelId, modelPath]) => {
-					if (typeof modelPath !== 'string' || !modelPath.toLowerCase().endsWith('.glb')) {
-						throw new Error(`Model "${modelId}" must reference a .glb asset.`);
+					if (typeof modelPath !== 'string') {
+						throw new Error(`Model "${modelId}" must reference a .glb or .fbx asset.`);
 					}
-					const gltf = await modelLoader.loadAsync(staticFile(modelPath));
-					loadedModels.set(modelId, { scene: gltf.scene, animations: gltf.animations });
+					const modelUrl = staticFile(modelPath);
+					const extension = modelPath.toLowerCase().split('.').pop();
+					if (extension === 'glb') {
+						const gltf = await modelLoader.loadAsync(modelUrl);
+						loadedModels.set(modelId, { scene: gltf.scene, animations: gltf.animations });
+					} else if (extension === 'fbx') {
+						const fbx = await fbxLoader.loadAsync(modelUrl) as THREE.Group & {
+							animations: THREE.AnimationClip[];
+						};
+						loadedModels.set(modelId, { scene: fbx, animations: fbx.animations });
+					} else {
+						throw new Error(`Model "${modelId}" has unsupported format; only .glb and .fbx are supported.`);
+					}
 				}));
 				if (!isMounted) {
 					safeContinueRender();
