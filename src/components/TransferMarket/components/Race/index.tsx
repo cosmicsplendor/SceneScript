@@ -280,6 +280,41 @@ function configureSpriteMaterial(
 	material.customProgramCacheKey = () => `race-scene-alpha-mask-v1-fog-${fogEnabled}`;
 }
 
+function configureModelColorCorrection(
+	material: THREE.Material,
+	correction: { exposure?: number; contrast?: number; saturation?: number; tint?: string }
+) {
+	const exposure = correction.exposure ?? 1;
+	const contrast = correction.contrast ?? 1;
+	const saturation = correction.saturation ?? 1;
+	const tint = new THREE.Color(correction.tint ?? '#ffffff');
+	for (const [property, value] of Object.entries({ exposure, contrast, saturation })) {
+		if (!Number.isFinite(value) || value < 0) {
+			throw new Error(`Model colorCorrection.${property} must be a non-negative number.`);
+		}
+	}
+
+	const previousOnBeforeCompile = material.onBeforeCompile;
+	const previousProgramCacheKey = material.customProgramCacheKey();
+	material.onBeforeCompile = (shader, renderer) => {
+		previousOnBeforeCompile.call(material, shader, renderer);
+		const colorFragment = '#include <color_fragment>';
+		if (!shader.fragmentShader.includes(colorFragment)) {
+			throw new Error('Could not apply model color correction: shader has no color_fragment chunk.');
+		}
+		shader.fragmentShader = shader.fragmentShader.replace(
+			colorFragment,
+			`${colorFragment}
+diffuseColor.rgb *= ${exposure.toPrecision(8)} * vec3(${tint.r.toPrecision(8)}, ${tint.g.toPrecision(8)}, ${tint.b.toPrecision(8)});
+diffuseColor.rgb = (diffuseColor.rgb - vec3(0.5)) * ${contrast.toPrecision(8)} + vec3(0.5);
+float modelColorLuminance = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+diffuseColor.rgb = mix(vec3(modelColorLuminance), diffuseColor.rgb, ${saturation.toPrecision(8)});`
+		);
+	};
+	material.customProgramCacheKey = () =>
+		`${previousProgramCacheKey}|model-color-correction:${exposure}:${contrast}:${saturation}:${tint.getHexString()}`;
+}
+
 async function loadAtlasAssets(): Promise<CachedAssets> {
 	const cached = getGlobalAssetCache();
 	if (cached) return cached;
@@ -663,12 +698,16 @@ export const RaceScene: React.FC<{
 					const modelScene = cloneSkeleton(sourceModel.scene);
 					const modelMeshes: THREE.Mesh[] = [];
 					const modelMaterials: Array<{ material: THREE.Material & { opacity: number }; opacity: number; depthWrite: boolean }> = [];
+					const colorCorrection = modelDef.Initial.colorCorrection;
 					modelScene.traverse(node => {
 						if (!(node instanceof THREE.Mesh)) return;
 						modelMeshes.push(node);
 						const cloneMaterial = (material: THREE.Material) => {
 							const cloned = material.clone() as THREE.Material & { opacity: number };
 							cloned.transparent = true;
+							if (colorCorrection) {
+								configureModelColorCorrection(cloned, colorCorrection);
+							}
 							modelMaterials.push({
 								material: cloned,
 								opacity: cloned.opacity,

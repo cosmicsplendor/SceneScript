@@ -104,6 +104,12 @@ export interface ModelInitial {
   scale?: number;
   alpha?: number;
   flip?: boolean;
+  colorCorrection?: {
+    exposure?: number;
+    contrast?: number;
+    saturation?: number;
+    tint?: string;
+  };
   animationIndex?: number;
   duration?: number;
   animationOffset?: number;
