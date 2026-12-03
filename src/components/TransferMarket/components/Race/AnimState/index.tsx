@@ -133,7 +133,7 @@ export interface ModelInitial {
   animationOffset?: number;
   animationDuration?: number;
   animationSpeed?: number;
-  loop?: boolean;
+  loop?: number | boolean;
   props?: ModelPropDefinition[];
 }
 

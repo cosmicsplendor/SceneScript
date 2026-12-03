@@ -329,6 +329,44 @@ interface ModelMaterialEntry {
 	depthWrite: boolean;
 }
 
+interface ModelAnimationState {
+	mixer: THREE.AnimationMixer;
+	action: THREE.AnimationAction;
+	clip: THREE.AnimationClip;
+	durationFrames: number;
+	loopCount: number;
+	segment?: { offset: number; duration: number; speed: number };
+}
+
+interface ModelEntry {
+	group: THREE.Group;
+	meshes: THREE.Mesh[];
+	materials: ModelMaterialEntry[];
+	animation?: ModelAnimationState;
+}
+
+function parseModelLoopCount(loop: number | boolean | undefined, modelId: string): number {
+	if (loop === undefined) return Infinity;
+	if (typeof loop === 'boolean') return loop ? Infinity : 1;
+	if (typeof loop === 'number' && !Number.isNaN(loop) && loop >= 0) {
+		return loop;
+	}
+	throw new Error(`Model instance "${modelId}" loop must be a non-negative number or boolean.`);
+}
+
+function computeClipProgress(elapsedFrames: number, durationFrames: number, loopCount: number): number {
+	if (loopCount === 0 || elapsedFrames <= 0) return 0;
+	const cycleProgress = elapsedFrames / durationFrames;
+	if (!Number.isFinite(loopCount)) {
+		return cycleProgress % 1;
+	}
+	if (cycleProgress >= loopCount) {
+		const remainder = loopCount % 1;
+		return remainder === 0 ? 1 : remainder;
+	}
+	return cycleProgress % 1;
+}
+
 /** Clones model materials so per-instance opacity and color correction stay isolated. */
 function collectModelMeshesAndMaterials(
 	root: THREE.Object3D,
@@ -586,19 +624,7 @@ export const RaceScene: React.FC<{
 		atlasMetaData: AtlasMetaData;
 		imgWidth: number;
 		imgHeight: number;
-		models: Map<string, {
-			group: THREE.Group;
-			meshes: THREE.Mesh[];
-			materials: Array<{ material: THREE.Material & { opacity: number }; opacity: number; depthWrite: boolean }>;
-			animation?: {
-				mixer: THREE.AnimationMixer;
-				action: THREE.AnimationAction;
-				clip: THREE.AnimationClip;
-				durationFrames: number;
-				loop: boolean;
-				segment?: { offset: number; duration: number; speed: number };
-			};
-		}>;
+		models: Map<string, ModelEntry>;
 		modelStates: Map<string, DynamicModel>;
 		terrain: Awaited<ReturnType<typeof buildTerrain>> | null;
 		terrainPosition: { x: number; y: number; z: number } | null;
@@ -731,18 +757,7 @@ export const RaceScene: React.FC<{
 
 				const actors: DynamicObject[] = [];
 				const actorMap = new Map<string, DynamicObject>();
-				const models = new Map<string, {
-					group: THREE.Group;
-					meshes: THREE.Mesh[];
-					materials: Array<{ material: THREE.Material & { opacity: number }; opacity: number; depthWrite: boolean }>;
-					animation?: {
-						mixer: THREE.AnimationMixer;
-						action: THREE.AnimationAction;
-						clip: THREE.AnimationClip;
-						durationFrames: number;
-						loop: boolean;
-					};
-				}>();
+				const models = new Map<string, ModelEntry>();
 				const modelStates = new Map<string, DynamicModel>();
 				raceSceneObjectRegistry.clear();
 				const cameraOrientation = animationData.cameraOrientation;
@@ -930,14 +945,7 @@ export const RaceScene: React.FC<{
 					const group = new THREE.Group();
 					group.add(modelScene);
 					scene.add(group);
-					let animation: {
-						mixer: THREE.AnimationMixer;
-						action: THREE.AnimationAction;
-						clip: THREE.AnimationClip;
-						durationFrames: number;
-						loop: boolean;
-						segment?: { offset: number; duration: number; speed: number };
-					} | undefined;
+					let animation: ModelAnimationState | undefined;
 					const animationIndex = modelDef.Initial.animationIndex;
 					if (animationIndex !== undefined) {
 						if (!Number.isInteger(animationIndex) || animationIndex < 0 || animationIndex >= sourceModel.animations.length) {
@@ -982,16 +990,16 @@ export const RaceScene: React.FC<{
 						}
 						const mixer = new THREE.AnimationMixer(group);
 						const action = mixer.clipAction(clip);
-						const loop = modelDef.Initial.loop ?? true;
-						action.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
-						action.clampWhenFinished = !loop;
+						const loopCount = parseModelLoopCount(modelDef.Initial.loop, modelId);
+						action.setLoop(THREE.LoopOnce, 1);
+						action.clampWhenFinished = true;
 						action.play();
 						animation = {
 							mixer,
 							action,
 							clip,
 							durationFrames,
-							loop,
+							loopCount,
 							segment,
 						};
 					} else if (
@@ -1303,20 +1311,15 @@ export const RaceScene: React.FC<{
 				material.depthWrite = alpha < 1 ? false : depthWrite;
 			}
 			if (model.animation) {
-				const { mixer, action, clip, durationFrames, loop, segment } = model.animation;
+				const { mixer, action, clip, durationFrames, loopCount, segment } = model.animation;
 				const elapsedFrames = Math.max(0, state.animationFrame);
-				if (segment) {
-					const elapsedClipFraction = elapsedFrames / fps * segment.speed / clip.duration;
-					const segmentProgress = loop
-						? elapsedClipFraction % segment.duration
-						: Math.min(elapsedClipFraction, segment.duration);
-					mixer.setTime(clip.duration * (segment.offset + segmentProgress));
-					continue;
-				}
-				const progress = loop
-					? (elapsedFrames % durationFrames) / durationFrames
-					: Math.min(elapsedFrames / durationFrames, 1);
-				mixer.setTime(clip.duration * progress);
+				const progress = computeClipProgress(elapsedFrames, durationFrames, loopCount);
+				const targetTime = segment
+					? clip.duration * (segment.offset + segment.duration * progress)
+					: clip.duration * progress;
+				action.paused = false;
+				action.time = targetTime;
+				mixer.update(0);
 			}
 		}
 
