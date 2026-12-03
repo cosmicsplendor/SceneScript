@@ -443,9 +443,9 @@ Sequence:
           props:
             - model: rifle
               attachTo: RightHand
-              scale: 1350
-              offset: [0, 35, 10]
-              rotation: [90, 90, 0]
+              scale: 650
+              offset: [-80, 55, 50]
+              rotation: [110, 180, 90]
       - ID: calf
         Initial:
           name: calf
@@ -461,7 +461,7 @@ Sequence:
       - ID: wolfInstance
         Initial:
           name: wolf
-          position: { x: 30, y: 5250, z: 10000 }
+          position: { x: 25, y: 5250, z: 10000 }
           rotation: { x: 0, y: -80.5, z: 0 }
           scale: 7000
           alpha: 1
@@ -475,7 +475,7 @@ Sequence:
             contrast: 1
         Keyframes:
           - Time: 0
-            Position: { x: -125, y: 0, z: 10000}
+            Position: { x: -115, y: -400, z: 10000}
             Rotation: { x: 0, y: -100.5, z: 0 }
     Generators:
       - IDPrefix: grass
