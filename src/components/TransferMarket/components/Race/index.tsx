@@ -13,7 +13,15 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils';
 import { buildTerrain } from "./buildTerrain"
 
-import { AnimationState, DynamicModel, ObjectDefinition } from './AnimState';
+import {
+	AnimationState,
+	DynamicModel,
+	ModelColorCorrection,
+	ModelDefinition,
+	ModelPropDefinition,
+	ObjectDefinition,
+	Vector3Input,
+} from './AnimState';
 import applyOffset from './AnimState/applyOffset';
 import fastForwardSequence from './AnimState/fastforwardSequence';
 import getStartSequenceFrame from './AnimState/getStartSequenceFrame';
@@ -313,6 +321,215 @@ diffuseColor.rgb = mix(vec3(modelColorLuminance), diffuseColor.rgb, ${saturation
 	};
 	material.customProgramCacheKey = () =>
 		`${previousProgramCacheKey}|model-color-correction:${exposure}:${contrast}:${saturation}:${tint.getHexString()}`;
+}
+
+interface ModelMaterialEntry {
+	material: THREE.Material & { opacity: number };
+	opacity: number;
+	depthWrite: boolean;
+}
+
+/** Clones model materials so per-instance opacity and color correction stay isolated. */
+function collectModelMeshesAndMaterials(
+	root: THREE.Object3D,
+	colorCorrection: ModelColorCorrection | undefined,
+	meshes: THREE.Mesh[],
+	materials: ModelMaterialEntry[],
+	alphaMultiplier: number = 1
+) {
+	root.traverse(node => {
+		if (!(node instanceof THREE.Mesh)) return;
+		meshes.push(node);
+		const cloneMaterial = (material: THREE.Material) => {
+			const cloned = material.clone() as THREE.Material & { opacity: number };
+			cloned.transparent = true;
+			if (colorCorrection) {
+				configureModelColorCorrection(cloned, colorCorrection);
+			}
+			materials.push({
+				material: cloned,
+				opacity: cloned.opacity * alphaMultiplier,
+				depthWrite: alphaMultiplier < 1 ? false : cloned.depthWrite,
+			});
+			return cloned;
+		};
+		node.material = Array.isArray(node.material)
+			? node.material.map(cloneMaterial)
+			: cloneMaterial(node.material);
+	});
+}
+
+function parseVector3Input(
+	value: Vector3Input | undefined,
+	defaultValues: [number, number, number],
+	fieldLabel: string
+): [number, number, number] {
+	if (value === undefined) {
+		return [...defaultValues];
+	}
+	if (Array.isArray(value)) {
+		if (value.length !== 3 || value.some(v => typeof v !== 'number' || !Number.isFinite(v))) {
+			throw new Error(`${fieldLabel} array must contain 3 finite numbers.`);
+		}
+		return [value[0], value[1], value[2]];
+	}
+	if (typeof value === 'object' && value !== null) {
+		const axes = ['x', 'y', 'z'] as const;
+		return axes.map((axis, index) => {
+			const axisValue = value[axis];
+			if (axisValue === undefined) return defaultValues[index];
+			if (typeof axisValue !== 'number' || !Number.isFinite(axisValue)) {
+				throw new Error(`${fieldLabel}.${axis} must be a finite number.`);
+			}
+			return axisValue;
+		}) as [number, number, number];
+	}
+	throw new Error(`${fieldLabel} must be a [x, y, z] array or { x, y, z } object.`);
+}
+
+function parsePropScale(
+	value: number | Vector3Input | undefined,
+	fieldLabel: string
+): [number, number, number] {
+	if (value === undefined) return [1, 1, 1];
+	if (typeof value === 'number') {
+		if (!Number.isFinite(value)) {
+			throw new Error(`${fieldLabel} must be a finite number.`);
+		}
+		return [value, value, value];
+	}
+	return parseVector3Input(value, [1, 1, 1], fieldLabel);
+}
+
+function stripRigPrefix(name: string): string {
+	return name.replace(/^.*[:|/]/, '').replace(/^mixamorig[_-]?/i, '');
+}
+
+/** Finds a bone (or fallback node) matching Mixamo/rig naming variations. */
+function findAttachmentNode(root: THREE.Object3D, attachTo: string): THREE.Object3D | null {
+	const nodes: THREE.Object3D[] = [];
+	root.traverse(node => {
+		if (node !== root && node.name) {
+			nodes.push(node);
+		}
+	});
+	const orderedNodes = [
+		...nodes.filter(node => (node as THREE.Bone).isBone),
+		...nodes.filter(node => !(node as THREE.Bone).isBone),
+	];
+
+	const sanitizedTarget = THREE.PropertyBinding.sanitizeNodeName(attachTo);
+	const lowerTarget = attachTo.toLowerCase();
+	const strippedTarget = stripRigPrefix(attachTo).toLowerCase();
+
+	const matchers: Array<(node: THREE.Object3D) => boolean> = [
+		node => node.name === attachTo,
+		node => node.name === sanitizedTarget,
+		node => node.name.toLowerCase() === lowerTarget,
+		node => stripRigPrefix(node.name).toLowerCase() === strippedTarget,
+		node => {
+			const lowerName = node.name.toLowerCase();
+			if (!lowerName.endsWith(lowerTarget) || lowerName.length <= lowerTarget.length) {
+				return false;
+			}
+			const boundaryChar = lowerName[lowerName.length - lowerTarget.length - 1];
+			return /[_:|\-.\s]/.test(boundaryChar);
+		},
+	];
+
+	for (const matches of matchers) {
+		const found = orderedNodes.find(matches);
+		if (found) return found;
+	}
+	return null;
+}
+
+/** Attaches preloaded 3D prop models to named bones on a character/model rig. */
+function attachModelProps(
+	modelId: string,
+	modelDef: ModelDefinition,
+	modelScene: THREE.Object3D,
+	loadedModels: Map<string, { scene: THREE.Group; animations: THREE.AnimationClip[] }>,
+	parentColorCorrection: ModelColorCorrection | undefined,
+	meshes: THREE.Mesh[],
+	materials: ModelMaterialEntry[]
+) {
+	if (modelDef.Initial?.props !== undefined && modelDef.props !== undefined) {
+		throw new Error(`Model instance "${modelId}" cannot define props both on Initial and on the model root.`);
+	}
+	const propDefs = modelDef.Initial?.props ?? modelDef.props;
+	if (!propDefs) return;
+	if (!Array.isArray(propDefs)) {
+		throw new Error(`Model instance "${modelId}" props must be an array.`);
+	}
+
+	propDefs.forEach((propDef: ModelPropDefinition, propIndex: number) => {
+		const propLabel = `Model instance "${modelId}" prop[${propIndex}]`;
+		const propModelName = propDef?.model ?? propDef?.name;
+		if (!propModelName || typeof propModelName !== 'string') {
+			throw new Error(`${propLabel} must define "model" referencing a preloaded Models key.`);
+		}
+		const sourceProp = loadedModels.get(propModelName);
+		if (!sourceProp) {
+			throw new Error(`${propLabel} references unknown model "${propModelName}".`);
+		}
+		if (!propDef.attachTo || typeof propDef.attachTo !== 'string') {
+			throw new Error(`${propLabel} ("${propModelName}") must define an attachTo bone name.`);
+		}
+
+		const targetNode = findAttachmentNode(modelScene, propDef.attachTo);
+		if (!targetNode) {
+			const boneNames: string[] = [];
+			const fallbackNames: string[] = [];
+			modelScene.traverse(node => {
+				if (node === modelScene || !node.name) return;
+				if ((node as THREE.Bone).isBone) {
+					boneNames.push(node.name);
+				} else {
+					fallbackNames.push(node.name);
+				}
+			});
+			const available = boneNames.length > 0 ? boneNames : fallbackNames;
+			throw new Error(
+				`${propLabel} ("${propModelName}") could not find attachment node "${propDef.attachTo}". ` +
+				`Available ${boneNames.length > 0 ? 'bones' : 'nodes'}: ${available.join(', ') || '(none)'}`
+			);
+		}
+
+		const propAlpha = propDef.alpha ?? 1;
+		if (typeof propAlpha !== 'number' || !Number.isFinite(propAlpha) || propAlpha < 0) {
+			throw new Error(`${propLabel}.alpha must be a non-negative number.`);
+		}
+		if (propDef.rotationUnit !== undefined && propDef.rotationUnit !== 'deg' && propDef.rotationUnit !== 'rad') {
+			throw new Error(`${propLabel}.rotationUnit must be "deg" or "rad".`);
+		}
+
+		const scale = parsePropScale(propDef.scale, `${propLabel}.scale`);
+		const offset = parseVector3Input(propDef.offset, [0, 0, 0], `${propLabel}.offset`);
+		const rotation = parseVector3Input(propDef.rotation, [0, 0, 0], `${propLabel}.rotation`);
+		const rotFactor = propDef.rotationUnit === 'rad' ? 1 : Math.PI / 180;
+
+		const propScene = cloneSkeleton(sourceProp.scene);
+		collectModelMeshesAndMaterials(
+			propScene,
+			propDef.colorCorrection ?? parentColorCorrection,
+			meshes,
+			materials,
+			propAlpha
+		);
+
+		const propGroup = new THREE.Group();
+		propGroup.name = `${modelId}_prop_${propIndex}_${propModelName}`;
+		propGroup.position.set(offset[0], offset[1], offset[2]);
+		propGroup.scale.set(scale[0], scale[1], scale[2]);
+		propGroup.rotation.set(
+			rotation[0] * rotFactor,
+			rotation[1] * rotFactor,
+			rotation[2] * rotFactor
+		);
+		propGroup.add(propScene);
+		targetNode.add(propGroup);
+	});
 }
 
 async function loadAtlasAssets(): Promise<CachedAssets> {
@@ -682,9 +899,9 @@ export const RaceScene: React.FC<{
 				}
 
 				for (const modelId of allModelIds) {
-					let modelDef: any;
+					let modelDef: ModelDefinition | undefined;
 					for (const seq of animationData.Sequence) {
-						modelDef = seq.Models?.find((model: any) => model.ID === modelId);
+						modelDef = seq.Models?.find((model: ModelDefinition) => model.ID === modelId);
 						if (modelDef) break;
 					}
 					if (!modelDef?.Initial?.name) {
@@ -697,28 +914,18 @@ export const RaceScene: React.FC<{
 
 					const modelScene = cloneSkeleton(sourceModel.scene);
 					const modelMeshes: THREE.Mesh[] = [];
-					const modelMaterials: Array<{ material: THREE.Material & { opacity: number }; opacity: number; depthWrite: boolean }> = [];
+					const modelMaterials: ModelMaterialEntry[] = [];
 					const colorCorrection = modelDef.Initial.colorCorrection;
-					modelScene.traverse(node => {
-						if (!(node instanceof THREE.Mesh)) return;
-						modelMeshes.push(node);
-						const cloneMaterial = (material: THREE.Material) => {
-							const cloned = material.clone() as THREE.Material & { opacity: number };
-							cloned.transparent = true;
-							if (colorCorrection) {
-								configureModelColorCorrection(cloned, colorCorrection);
-							}
-							modelMaterials.push({
-								material: cloned,
-								opacity: cloned.opacity,
-								depthWrite: cloned.depthWrite,
-							});
-							return cloned;
-						};
-						node.material = Array.isArray(node.material)
-							? node.material.map(cloneMaterial)
-							: cloneMaterial(node.material);
-					});
+					collectModelMeshesAndMaterials(modelScene, colorCorrection, modelMeshes, modelMaterials);
+					attachModelProps(
+						modelId,
+						modelDef,
+						modelScene,
+						loadedModels,
+						colorCorrection,
+						modelMeshes,
+						modelMaterials
+					);
 
 					const group = new THREE.Group();
 					group.add(modelScene);

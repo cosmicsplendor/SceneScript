@@ -97,6 +97,29 @@ export interface ObjectDefinition {
   Highlight?: HighlightDefinition[];
 }
 
+export interface ModelColorCorrection {
+  exposure?: number;
+  contrast?: number;
+  saturation?: number;
+  tint?: string;
+}
+
+export type Vector3Input =
+  | [number, number, number]
+  | { x?: number; y?: number; z?: number };
+
+export interface ModelPropDefinition {
+  model?: string;
+  name?: string;
+  attachTo: string;
+  scale?: number | Vector3Input;
+  offset?: Vector3Input;
+  rotation?: Vector3Input;
+  rotationUnit?: 'deg' | 'rad';
+  alpha?: number;
+  colorCorrection?: ModelColorCorrection;
+}
+
 export interface ModelInitial {
   name: string;
   position?: Position;
@@ -104,24 +127,21 @@ export interface ModelInitial {
   scale?: number;
   alpha?: number;
   flip?: boolean;
-  colorCorrection?: {
-    exposure?: number;
-    contrast?: number;
-    saturation?: number;
-    tint?: string;
-  };
+  colorCorrection?: ModelColorCorrection;
   animationIndex?: number;
   duration?: number;
   animationOffset?: number;
   animationDuration?: number;
   animationSpeed?: number;
   loop?: boolean;
+  props?: ModelPropDefinition[];
 }
 
 export interface ModelDefinition {
   ID: string;
   Initial?: ModelInitial;
   Keyframes?: KeyframeTrack;
+  props?: ModelPropDefinition[];
 }
 
 export interface ModifierDefinition {

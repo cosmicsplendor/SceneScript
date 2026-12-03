@@ -83,6 +83,7 @@ Models:
   calf: models/calf.glb
   wolf: models/wolf.glb
   shooting: models/shooting.fbx
+  rifle: models/rifle.glb
 Modifiers:
   ChairFidget_Rotation:
       Type: Sequence
@@ -286,7 +287,7 @@ FogFactor: 0.3
 FogColor: "#000000"
 background: utah_bg.jpg
 # background: sunrise1.png
-cameraOrientation: { x: 0, y: 5, z: 0 }   # pitch, yaw, roll in degrees
+cameraOrientation: { x: 0, y: 10, z: 0 }   # pitch, yaw, roll in degrees
 Terrain:
   # Terrain values use the same scene units as the camera and actors.
   position: { x: 70, y: 1025, z: 1000 }
@@ -413,33 +414,38 @@ Sequence:
     Camera:
       Keyframes:
         0:
-          x: -140
+          x: -133
           y: 5000
           z: 0
-          fov: 110
+          fov: 100
         5:
-          x: -140
+          x: -133
           y: 5000
           z: 1000
-          fov: 110
+          fov: 100
     Models:
       - ID: shooting
         Initial:
           name: shooting
-          position: { x: -140, y: 0, z: 3000}
-          rotation: { x: 0, y: 150, z: 0 }
-          scale: 10
+          position: { x: -150, y: 0, z: 2000}
+          rotation: { x: 0, y: 155, z: 0 }
+          scale: 9
           alpha: 1
           colorCorrection:
             exposure: 3
-            contrast: 0.85
-            saturation: 0.9
-            tint: "#ffffff"
+            contrast: 0.8
+            saturation: 0.5
           animationIndex: 0
           animationDuration: 1
           animationSpeed: 1
           animationOffset: 0
           loop: true
+          props:
+            - model: rifle
+              attachTo: RightHand
+              scale: 1350
+              offset: [0, 35, 10]
+              rotation: [90, 90, 0]
       - ID: calf
         Initial:
           name: calf
@@ -464,6 +470,9 @@ Sequence:
           animationDuration: 0.01   # Play a 25% segment
           animationSpeed: 0.05         # 1 = natural speed; 6 = six times as fast
           loop: true
+          colorCorrection:
+            exposure: 3
+            contrast: 1
         Keyframes:
           - Time: 0
             Position: { x: -125, y: 0, z: 10000}
