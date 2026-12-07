@@ -334,6 +334,7 @@ interface ModelAnimationState {
 	action: THREE.AnimationAction;
 	clip: THREE.AnimationClip;
 	durationFrames: number;
+	delayFrames: number;
 	loopCount: number;
 	segment?: { offset: number; duration: number; speed: number };
 }
@@ -960,6 +961,10 @@ export const RaceScene: React.FC<{
 							initial.animationOffset !== undefined ||
 							initial.animationDuration !== undefined ||
 							initial.animationSpeed !== undefined;
+						const animationDelay = initial.animationDelay ?? 0;
+						if (!Number.isFinite(animationDelay) || animationDelay < 0) {
+							throw new Error(`Model instance "${modelId}" animationDelay must be a non-negative number of animation durations.`);
+						}
 						let durationFrames = initial.duration ?? clip.duration * fps;
 						let segment: { offset: number; duration: number; speed: number } | undefined;
 						if (hasSegmentSettings) {
@@ -988,6 +993,10 @@ export const RaceScene: React.FC<{
 						if (!Number.isFinite(durationFrames) || durationFrames <= 0) {
 							throw new Error(`Model instance "${modelId}" animation duration must be positive.`);
 						}
+						const delayFrames = animationDelay * durationFrames;
+						if (!Number.isFinite(delayFrames)) {
+							throw new Error(`Model instance "${modelId}" animationDelay is too large.`);
+						}
 						const mixer = new THREE.AnimationMixer(group);
 						const action = mixer.clipAction(clip);
 						const loopCount = parseModelLoopCount(modelDef.Initial.loop, modelId);
@@ -999,6 +1008,7 @@ export const RaceScene: React.FC<{
 							action,
 							clip,
 							durationFrames,
+							delayFrames,
 							loopCount,
 							segment,
 						};
@@ -1007,6 +1017,7 @@ export const RaceScene: React.FC<{
 						modelDef.Initial.animationOffset !== undefined ||
 						modelDef.Initial.animationDuration !== undefined ||
 						modelDef.Initial.animationSpeed !== undefined ||
+						modelDef.Initial.animationDelay !== undefined ||
 						modelDef.Initial.loop !== undefined
 					) {
 						throw new Error(`Model instance "${modelId}" must set animationIndex to use animation playback settings.`);
@@ -1312,7 +1323,7 @@ export const RaceScene: React.FC<{
 			}
 			if (model.animation) {
 				const { mixer, action, clip, durationFrames, loopCount, segment } = model.animation;
-				const elapsedFrames = Math.max(0, state.animationFrame);
+				const elapsedFrames = Math.max(0, state.animationFrame - model.animation.delayFrames);
 				const progress = computeClipProgress(elapsedFrames, durationFrames, loopCount);
 				const targetTime = segment
 					? clip.duration * (segment.offset + segment.duration * progress)

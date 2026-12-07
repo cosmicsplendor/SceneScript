@@ -133,6 +133,7 @@ export interface ModelInitial {
   animationOffset?: number;
   animationDuration?: number;
   animationSpeed?: number;
+  animationDelay?: number; // Number of playback durations to wait before starting.
   loop?: number | boolean;
   props?: ModelPropDefinition[];
 }
