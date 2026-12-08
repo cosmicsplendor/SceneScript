@@ -329,14 +329,18 @@ interface ModelMaterialEntry {
 	depthWrite: boolean;
 }
 
-interface ModelAnimationState {
-	mixer: THREE.AnimationMixer;
-	action: THREE.AnimationAction;
+interface ModelAnimationSegmentState {
 	clip: THREE.AnimationClip;
+	action: THREE.AnimationAction;
 	durationFrames: number;
-	delayFrames: number;
 	loopCount: number;
 	segment?: { offset: number; duration: number; speed: number };
+}
+
+interface ModelAnimationState {
+	mixer: THREE.AnimationMixer;
+	segments: ModelAnimationSegmentState[];
+	delayFrames: number;
 }
 
 interface ModelEntry {
@@ -947,80 +951,163 @@ export const RaceScene: React.FC<{
 					group.add(modelScene);
 					scene.add(group);
 					let animation: ModelAnimationState | undefined;
-					const animationIndex = modelDef.Initial.animationIndex;
-					if (animationIndex !== undefined) {
-						if (!Number.isInteger(animationIndex) || animationIndex < 0 || animationIndex >= sourceModel.animations.length) {
-							throw new Error(
-								`Model instance "${modelId}" has invalid animationIndex ${animationIndex}; ` +
-								`model "${modelDef.Initial.name}" has ${sourceModel.animations.length} animation(s).`
-							);
+					const mixer = new THREE.AnimationMixer(group);
+
+					// --- New: animations[] array path ---
+					if (modelDef.Initial.animations !== undefined) {
+						if (!Array.isArray(modelDef.Initial.animations) || modelDef.Initial.animations.length === 0) {
+							throw new Error(`Model instance "${modelId}" animations must be a non-empty array.`);
 						}
-						const clip = sourceModel.animations[animationIndex];
-						const initial = modelDef.Initial;
-						const hasSegmentSettings =
-							initial.animationOffset !== undefined ||
-							initial.animationDuration !== undefined ||
-							initial.animationSpeed !== undefined;
-						const animationDelay = initial.animationDelay ?? 0;
+						// Reject mixing animations[] with legacy flat fields
+						if (
+							modelDef.Initial.animationIndex !== undefined ||
+							modelDef.Initial.animationOffset !== undefined ||
+							modelDef.Initial.animationDuration !== undefined ||
+							modelDef.Initial.animationSpeed !== undefined ||
+							modelDef.Initial.loop !== undefined
+						) {
+							throw new Error(`Model instance "${modelId}" cannot combine animations[] with legacy animationIndex/loop fields.`);
+						}
+
+						const animationDelay = modelDef.Initial.animationDelay ?? 0;
 						if (!Number.isFinite(animationDelay) || animationDelay < 0) {
-							throw new Error(`Model instance "${modelId}" animationDelay must be a non-negative number of animation durations.`);
+							throw new Error(`Model instance "${modelId}" animationDelay must be a non-negative number.`);
 						}
-						let durationFrames = initial.duration ?? clip.duration * fps;
-						let segment: { offset: number; duration: number; speed: number } | undefined;
-						if (hasSegmentSettings) {
-							if (initial.duration !== undefined) {
+
+						const segments: ModelAnimationSegmentState[] = [];
+						let totalDelayFrames = 0;
+
+						for (let si = 0; si < modelDef.Initial.animations.length; si++) {
+							const seg = modelDef.Initial.animations[si];
+							const segLabel = `Model instance "${modelId}" animations[${si}]`;
+
+							if (!Number.isInteger(seg.index) || seg.index < 0 || seg.index >= sourceModel.animations.length) {
 								throw new Error(
-									`Model instance "${modelId}" cannot combine legacy duration with normalized animation settings.`
+									`${segLabel} has invalid index ${seg.index}; ` +
+									`model "${modelDef.Initial.name}" has ${sourceModel.animations.length} animation(s).`
 								);
 							}
-							const offset = initial.animationOffset ?? 0;
-							const duration = initial.animationDuration ?? (1 - offset);
-							const speed = initial.animationSpeed ?? 1;
+							const clip = sourceModel.animations[seg.index];
+							const offset = seg.offset ?? 0;
+							const duration = seg.duration ?? (1 - offset);
+							const speed = seg.speed ?? 1;
+
 							if (!Number.isFinite(offset) || offset < 0 || offset >= 1) {
-								throw new Error(`Model instance "${modelId}" animationOffset must be in [0, 1).`);
+								throw new Error(`${segLabel} offset must be in [0, 1).`);
 							}
 							if (!Number.isFinite(duration) || duration <= 0 || offset + duration > 1 + 1e-9) {
-								throw new Error(
-									`Model instance "${modelId}" animationDuration must be positive and fit between animationOffset and 1.`
-								);
+								throw new Error(`${segLabel} duration must be positive and fit within [offset, 1].`);
 							}
 							if (!Number.isFinite(speed) || speed <= 0) {
-								throw new Error(`Model instance "${modelId}" animationSpeed must be a positive number.`);
+								throw new Error(`${segLabel} speed must be a positive number.`);
 							}
-							segment = { offset, duration, speed };
-							durationFrames = clip.duration * fps * duration / speed;
+							if (seg.transition !== undefined && seg.transition !== 0) {
+								throw new Error(`${segLabel} transition must be 0 (hard cut); blending is not yet supported.`);
+							}
+
+							const loopCount = parseModelLoopCount(seg.loop, `${segLabel}`);
+							const durationFrames = clip.duration * fps * duration / speed;
+
+							if (!Number.isFinite(durationFrames) || durationFrames <= 0) {
+								throw new Error(`${segLabel} computed durationFrames is not positive.`);
+							}
+
+							// First segment: delay is in units of that segment's duration
+							if (si === 0) {
+								totalDelayFrames = animationDelay * durationFrames;
+								if (!Number.isFinite(totalDelayFrames)) {
+									throw new Error(`Model instance "${modelId}" animationDelay is too large.`);
+								}
+							}
+
+							const action = mixer.clipAction(clip);
+							action.setLoop(THREE.LoopOnce, 1);
+							action.clampWhenFinished = true;
+							action.play();
+
+							segments.push({
+								clip,
+								action,
+								durationFrames,
+								loopCount,
+								segment: { offset, duration, speed },
+							});
 						}
-						if (!Number.isFinite(durationFrames) || durationFrames <= 0) {
-							throw new Error(`Model instance "${modelId}" animation duration must be positive.`);
+
+						animation = { mixer, segments, delayFrames: totalDelayFrames };
+
+					// --- Legacy: flat animationIndex path ---
+					} else {
+						const animationIndex = modelDef.Initial.animationIndex;
+						if (animationIndex !== undefined) {
+							if (!Number.isInteger(animationIndex) || animationIndex < 0 || animationIndex >= sourceModel.animations.length) {
+								throw new Error(
+									`Model instance "${modelId}" has invalid animationIndex ${animationIndex}; ` +
+									`model "${modelDef.Initial.name}" has ${sourceModel.animations.length} animation(s).`
+								);
+							}
+							const clip = sourceModel.animations[animationIndex];
+							const initial = modelDef.Initial;
+							const hasSegmentSettings =
+								initial.animationOffset !== undefined ||
+								initial.animationDuration !== undefined ||
+								initial.animationSpeed !== undefined;
+							const animationDelay = initial.animationDelay ?? 0;
+							if (!Number.isFinite(animationDelay) || animationDelay < 0) {
+								throw new Error(`Model instance "${modelId}" animationDelay must be a non-negative number of animation durations.`);
+							}
+							let durationFrames = initial.duration ?? clip.duration * fps;
+							let segment: { offset: number; duration: number; speed: number } | undefined;
+							if (hasSegmentSettings) {
+								if (initial.duration !== undefined) {
+									throw new Error(
+										`Model instance "${modelId}" cannot combine legacy duration with normalized animation settings.`
+									);
+								}
+								const offset = initial.animationOffset ?? 0;
+								const duration = initial.animationDuration ?? (1 - offset);
+								const speed = initial.animationSpeed ?? 1;
+								if (!Number.isFinite(offset) || offset < 0 || offset >= 1) {
+									throw new Error(`Model instance "${modelId}" animationOffset must be in [0, 1).`);
+								}
+								if (!Number.isFinite(duration) || duration <= 0 || offset + duration > 1 + 1e-9) {
+									throw new Error(
+										`Model instance "${modelId}" animationDuration must be positive and fit between animationOffset and 1.`
+									);
+								}
+								if (!Number.isFinite(speed) || speed <= 0) {
+									throw new Error(`Model instance "${modelId}" animationSpeed must be a positive number.`);
+								}
+								segment = { offset, duration, speed };
+								durationFrames = clip.duration * fps * duration / speed;
+							}
+							if (!Number.isFinite(durationFrames) || durationFrames <= 0) {
+								throw new Error(`Model instance "${modelId}" animation duration must be positive.`);
+							}
+							const delayFrames = animationDelay * durationFrames;
+							if (!Number.isFinite(delayFrames)) {
+								throw new Error(`Model instance "${modelId}" animationDelay is too large.`);
+							}
+							const loopCount = parseModelLoopCount(modelDef.Initial.loop, modelId);
+							const action = mixer.clipAction(clip);
+							action.setLoop(THREE.LoopOnce, 1);
+							action.clampWhenFinished = true;
+							action.play();
+							animation = {
+								mixer,
+								segments: [{ clip, action, durationFrames, loopCount, segment }],
+								delayFrames,
+							};
+						} else if (
+							modelDef.Initial.duration !== undefined ||
+							modelDef.Initial.animationOffset !== undefined ||
+							modelDef.Initial.animationDuration !== undefined ||
+							modelDef.Initial.animationSpeed !== undefined ||
+							modelDef.Initial.animationDelay !== undefined ||
+							modelDef.Initial.loop !== undefined
+						) {
+							throw new Error(`Model instance "${modelId}" must set animationIndex (or animations[]) to use animation playback settings.`);
 						}
-						const delayFrames = animationDelay * durationFrames;
-						if (!Number.isFinite(delayFrames)) {
-							throw new Error(`Model instance "${modelId}" animationDelay is too large.`);
-						}
-						const mixer = new THREE.AnimationMixer(group);
-						const action = mixer.clipAction(clip);
-						const loopCount = parseModelLoopCount(modelDef.Initial.loop, modelId);
-						action.setLoop(THREE.LoopOnce, 1);
-						action.clampWhenFinished = true;
-						action.play();
-						animation = {
-							mixer,
-							action,
-							clip,
-							durationFrames,
-							delayFrames,
-							loopCount,
-							segment,
-						};
-					} else if (
-						modelDef.Initial.duration !== undefined ||
-						modelDef.Initial.animationOffset !== undefined ||
-						modelDef.Initial.animationDuration !== undefined ||
-						modelDef.Initial.animationSpeed !== undefined ||
-						modelDef.Initial.animationDelay !== undefined ||
-						modelDef.Initial.loop !== undefined
-					) {
-						throw new Error(`Model instance "${modelId}" must set animationIndex to use animation playback settings.`);
 					}
 					models.set(modelId, { group, meshes: modelMeshes, materials: modelMaterials, animation });
 
@@ -1322,12 +1409,34 @@ export const RaceScene: React.FC<{
 				material.depthWrite = alpha < 1 ? false : depthWrite;
 			}
 			if (model.animation) {
-				const { mixer, action, clip, durationFrames, loopCount, segment } = model.animation;
-				const elapsedFrames = Math.max(0, state.animationFrame - model.animation.delayFrames);
-				const progress = computeClipProgress(elapsedFrames, durationFrames, loopCount);
+				const { mixer, segments, delayFrames } = model.animation;
+				const elapsedFrames = Math.max(0, state.animationFrame - delayFrames);
+
+				// Walk the segment chain to find which segment is active
+				let remaining = elapsedFrames;
+				let activeSegment: ModelAnimationSegmentState | null = null;
+				let activeProgress = 0;
+
+				for (const seg of segments) {
+					const totalSegFrames = seg.durationFrames * (Number.isFinite(seg.loopCount) ? seg.loopCount : Infinity);
+					if (remaining < totalSegFrames || !Number.isFinite(totalSegFrames)) {
+						activeSegment = seg;
+						activeProgress = computeClipProgress(remaining, seg.durationFrames, seg.loopCount);
+						break;
+					}
+					remaining -= Number.isFinite(totalSegFrames) ? totalSegFrames : remaining;
+				}
+
+				// If we've exhausted all segments, clamp to the last one at progress=1
+				if (!activeSegment) {
+					activeSegment = segments[segments.length - 1];
+					activeProgress = 1;
+				}
+
+				const { clip, action, segment } = activeSegment;
 				const targetTime = segment
-					? clip.duration * (segment.offset + segment.duration * progress)
-					: clip.duration * progress;
+					? clip.duration * (segment.offset + segment.duration * activeProgress)
+					: clip.duration * activeProgress;
 				action.paused = false;
 				action.time = targetTime;
 				mixer.update(0);

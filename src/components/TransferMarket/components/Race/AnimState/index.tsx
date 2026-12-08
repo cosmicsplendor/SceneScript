@@ -120,6 +120,15 @@ export interface ModelPropDefinition {
   colorCorrection?: ModelColorCorrection;
 }
 
+export interface ModelAnimationSegment {
+  index: number;
+  offset?: number;       // Normalized [0, 1) start within the clip. Default: 0.
+  duration?: number;     // Normalized segment length. Default: 1 - offset.
+  speed?: number;        // Playback speed multiplier. Default: 1.
+  loop?: number | boolean; // false/1 = once, true = infinite, N = N plays.
+  transition?: number;   // Reserved for future blending. 0 = hard cut (only valid value now).
+}
+
 export interface ModelInitial {
   name: string;
   position?: Position;
@@ -128,6 +137,9 @@ export interface ModelInitial {
   alpha?: number;
   flip?: boolean;
   colorCorrection?: ModelColorCorrection;
+  // --- New: chained animation segments ---
+  animations?: ModelAnimationSegment[];
+  // --- Legacy flat fields (still supported when animations is absent) ---
   animationIndex?: number;
   duration?: number;
   animationOffset?: number;
