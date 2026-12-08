@@ -736,7 +736,16 @@ export const RaceScene: React.FC<{
 				const fogEnabled = typeof animationData.FogFactor === 'number' && animationData.FogFactor > 0;
 				if (fogEnabled) {
 					const density = Math.sqrt(animationData.FogFactor) / FOG_REFERENCE_DISTANCE;
-					scene.fog = new THREE.FogExp2(animationData.FogColor ?? 0xffffff, density);
+					// The scene renders with outputColorSpace = LinearSRGBColorSpace and no tone
+					// mapping, so treat the configured hex as raw linear values (no sRGB -> linear
+					// conversion) to make the fog match the picked color exactly.
+					const fogColor = new THREE.Color();
+					if (typeof animationData.FogColor === 'number') {
+						fogColor.setHex(animationData.FogColor, THREE.LinearSRGBColorSpace);
+					} else {
+						fogColor.setStyle(animationData.FogColor ?? '#ffffff', THREE.LinearSRGBColorSpace);
+					}
+					scene.fog = new THREE.FogExp2(fogColor, density);
 				}
 
 				const initialFov = animationData.FOV || 120;
