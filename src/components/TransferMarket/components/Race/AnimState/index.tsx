@@ -37,6 +37,7 @@ export interface ObjectInitial {
   scaleX?: number;
   scaleY?: number;
   alpha?: number;
+  brightness?: number;
   overlay?: string;
   flip?: boolean;
   rotation?: number | Position;
@@ -63,6 +64,7 @@ export interface ObjectKeyframe {
   ScaleX?: number;
   ScaleY?: number;
   Alpha?: number;
+  Brightness?: number;
   Rotation?: number | Position;
   Flip?: boolean;
   Easing?: Record<string, string>;
@@ -222,6 +224,7 @@ interface DynamicObject {
   scaleX?: number;
   scaleY?: number;
   alpha: number;
+  brightness: number;
   frame: string;
   flip: boolean;
   rotation: number;
@@ -531,6 +534,14 @@ export class AnimationState {
       actor.alpha = baseAlpha + totalOffsets.alpha;
     } else if (totalOffsets.alpha !== 0) {
       actor.alpha = (objDef?.Initial?.alpha ?? 1) + totalOffsets.alpha;
+    }
+
+    // --- BRIGHTNESS ---
+    const baseBrightness = interpolatePropertyMultiTrack(tracks, progress, kf => kf.Brightness, kf => kf.Easing?.Brightness);
+    if (baseBrightness !== undefined) {
+      actor.brightness = baseBrightness;
+    } else if (objDef.Initial?.brightness !== undefined) {
+      actor.brightness = objDef.Initial.brightness;
     }
 
     // --- ROTATION ---

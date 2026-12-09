@@ -83,6 +83,7 @@ export class DynamicObject {
 	scaleX: number = 1;
 	scaleY: number = 1;
 	alpha: number = 1;
+	brightness: number = 1;
 	overlay?: string;
 	rotation: number = 0;
 	rotation3d: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 };
@@ -839,6 +840,7 @@ export const RaceScene: React.FC<{
 						rotation3d: rot3d,
 						billboard: initial.billboard,
 						alpha: initial.alpha !== undefined ? initial.alpha : 1,
+						brightness: initial.brightness !== undefined ? initial.brightness : 1,
 						overlay: initial.overlay,
 						anchor: initial.anchor,
 						flip: initial.flip || false,
@@ -1337,7 +1339,7 @@ export const RaceScene: React.FC<{
 
 			// Material properties
 			material.opacity = Math.max(0, Math.min(1, actor.alpha !== undefined ? actor.alpha : 1));
-			material.color.set(actor.overlay ?? 0xffffff);
+			material.color.set(actor.overlay ?? 0xffffff).multiplyScalar(actor.brightness ?? 1);
 			const maskUniforms = actor.maskUniforms;
 			const maskFrameData = atlasMetaData[actor.maskFrame || actor.frame];
 			if (maskUniforms && actor.maskDest && maskFrameData) {

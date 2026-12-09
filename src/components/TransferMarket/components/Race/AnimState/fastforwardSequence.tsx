@@ -26,6 +26,7 @@ export default (animationData: any) => {
                 pos: { ...(obj.Initial?.pos || {}) },
                 scale: obj.Initial?.scale,
                 alpha: obj.Initial?.alpha,
+                brightness: obj.Initial?.brightness,
                 flip: obj.Initial?.flip,
                 rotation: obj.Initial?.rotation,
                 anchor: obj.Initial?.anchor,
@@ -73,6 +74,9 @@ export default (animationData: any) => {
                     if (keyframe.Alpha !== undefined) {
                         finalState.alpha = keyframe.Alpha;
                     }
+                    if (keyframe.Brightness !== undefined) {
+                        finalState.brightness = keyframe.Brightness;
+                    }
                     if (keyframe.Rotation !== undefined) {
                         finalState.rotation = keyframe.Rotation;
                     }
@@ -95,6 +99,9 @@ export default (animationData: any) => {
             }
             if (finalState.alpha !== undefined) {
                 obj.Initial.alpha = finalState.alpha;
+            }
+            if (finalState.brightness !== undefined) {
+                obj.Initial.brightness = finalState.brightness;
             }
             if (finalState.flip !== undefined) {
                 obj.Initial.flip = finalState.flip;
