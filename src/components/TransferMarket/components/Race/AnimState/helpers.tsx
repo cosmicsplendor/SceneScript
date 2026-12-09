@@ -398,7 +398,7 @@ export function getModifierStateAtProgress(
     keyframes: ObjectKeyframe[],
     progress: number,
     modName: string
-): { isActive: boolean; params: any; activationTime: number } {
+): { isActive: boolean; params: any; activationTime: number; mentioned: boolean } {
     let lastKnownState = false;
     let activationTime = 0;
 
@@ -407,20 +407,22 @@ export function getModifierStateAtProgress(
         .filter(kf => kf.Time <= progress && kf.Modifiers?.[modName] !== undefined)
         .sort((a, b) => a.Time - b.Time);
 
-    if (relevantKeyframes.length > 0) {
+    const mentioned = relevantKeyframes.length > 0;
+
+    if (mentioned) {
         // 1. Determine the current state based on the most recent keyframe
         const lastControlKeyframe = relevantKeyframes[relevantKeyframes.length - 1];
         const val = lastControlKeyframe.Modifiers![modName];
         
         // Strict check: It is active ONLY if it says 'on' (case-insensitive)
-        lastKnownState = val.toLowerCase() === 'on';
+        lastKnownState = typeof val === 'string' ? val.toLowerCase() === 'on' : !!val;
 
         // 2. Backtrack to find exactly when this state started
         // (e.g., if we are at time 1.0, and it turned 'on' at 0.5, we need 0.5)
         for (let i = relevantKeyframes.length - 1; i >= 0; i--) {
             const kf = relevantKeyframes[i];
             const currentVal = kf.Modifiers![modName];
-            const isCurrentActive = currentVal.toLowerCase() === 'on';
+            const isCurrentActive = typeof currentVal === 'string' ? currentVal.toLowerCase() === 'on' : !!currentVal;
 
             // If the state at this keyframe is different from our target state,
             // the change happened at the *next* keyframe (forward in time).
@@ -443,18 +445,20 @@ export function getModifierStateAtProgress(
     }
 
     // params is returned as empty object since we are only using string switches now
-    return { isActive: lastKnownState, params: {}, activationTime };
+    return { isActive: lastKnownState, params: {}, activationTime, mentioned };
 }
 
 export function getModifierStateAtProgressMultiTrack(
     tracks: ObjectKeyframe[][],
     progress: number,
     modName: string
-): { isActive: boolean; params: any; activationTime: number } {
-    let result = { isActive: false, params: {}, activationTime: 0 };
+): { isActive: boolean; params: any; activationTime: number; mentioned: boolean } {
+    let result = { isActive: false, params: {}, activationTime: 0, mentioned: false };
     for (const track of tracks) {
         const trackResult = getModifierStateAtProgress(track, progress, modName);
-        if (trackResult.isActive || Object.keys(trackResult.params).length > 0) {
+        // Use the latest track that actually mentions this modifier.
+        // This prevents an unmentioned track from overriding an "on" state.
+        if (trackResult.mentioned) {
             result = trackResult;
         }
     }
@@ -471,22 +475,36 @@ export function calculateModifierOffset(
     const amplitude = params.Amplitude ?? modDef.Amplitude ?? 1.0;
 
     switch (modDef.Type) {
-        case 'Oscillator':
+        case 'Oscillator': {
             const frequency = modDef.Frequency ?? 1.0;
             if (modDef.Waveform === SINE) value = Math.sin(time * frequency * 2 * Math.PI);
             if (modDef.Waveform === COSINE) value = Math.cos(time * frequency * 2 * Math.PI);
             break;
-        case 'Sequence':
+        }
+        case 'Sequence': {
             const duration = modDef.CycleDuration ?? 1.0;
             const values = modDef.Values ?? [0, 1, 0];
             if (values.length > 1 && duration > 0) {
-                const sequenceProgress = (time % duration) / duration;
-                const segmentProgress = sequenceProgress * (values.length - 1);
-                const index = Math.floor(segmentProgress), localProgress = segmentProgress - index;
-                const prev = values[index], next = values[Math.min(index + 1, values.length - 1)];
+                const playback = String(modDef.Playback || 'Loop').toLowerCase();
+                const rawProgress = playback === 'once'
+                    ? Math.min(Math.max(time, 0), duration) / duration
+                    : (((time % duration) + duration) % duration) / duration;
+                const segmentCount = values.length - 1;
+                const segmentProgress = rawProgress * segmentCount;
+                const index = Math.min(Math.floor(segmentProgress), segmentCount - 1);
+                let localProgress = segmentProgress - index;
+                const interp = String(modDef.Interpolation || 'Linear').toLowerCase();
+                if (interp === 'sineinout') {
+                    localProgress = -(Math.cos(Math.PI * localProgress) - 1) / 2;
+                } else if (interp === 'step') {
+                    localProgress = 0;
+                }
+                const prev = values[index];
+                const next = values[index + 1] ?? prev;
                 value = prev + (next - prev) * localProgress;
             }
             break;
+        }
     }
 
     const finalValue = value * amplitude;

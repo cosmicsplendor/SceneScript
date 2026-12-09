@@ -43,6 +43,8 @@ export interface ObjectInitial {
   rotation?: number | Position;
   anchor?: Position;
   Clip?: string;
+  Modifier?: string | string[] | Record<string, any>;
+  Modifiers?: string[] | Record<string, any>;
   hidebeforehand?: boolean;
   invisibleTill?: number;
   hideAfter?: number;
@@ -139,6 +141,8 @@ export interface ModelInitial {
   alpha?: number;
   flip?: boolean;
   colorCorrection?: ModelColorCorrection;
+  Modifier?: string | string[] | Record<string, any>;
+  Modifiers?: string[] | Record<string, any>;
   // --- New: chained animation segments ---
   animations?: ModelAnimationSegment[];
   // --- Legacy flat fields (still supported when animations is absent) ---
@@ -456,6 +460,39 @@ export class AnimationState {
       this.world.setFov(base_fov);
     }
   }
+  private isModifierInitiallyActive(initial: ObjectInitial | ModelInitial | undefined, modName: string): boolean {
+    if (!initial) return false;
+    const m = (initial as any).Modifier ?? (initial as any).Modifiers;
+    if (m === undefined || m === null) return false;
+    if (typeof m === 'string') return m === modName;
+    if (Array.isArray(m)) return m.includes(modName);
+    if (typeof m === 'object') {
+      if (modName in m) {
+        const v = (m as any)[modName];
+        if (typeof v === 'string') return v.toLowerCase() === 'on';
+        return !!v;
+      }
+    }
+    return false;
+  }
+
+  private getModifierRuntimeState(
+    tracks: ObjectKeyframe[][],
+    initial: ObjectInitial | ModelInitial | undefined,
+    progress: number,
+    modName: string
+  ): { isActive: boolean; params: any; activationTime: number } {
+    const trackState = getModifierStateAtProgressMultiTrack(tracks, progress, modName);
+    if (trackState.mentioned) {
+      return { isActive: trackState.isActive, params: trackState.params, activationTime: trackState.activationTime };
+    }
+    // No keyframe mention: fall back to Initial declaration (supports `Modifier: DriftY`).
+    if (this.isModifierInitiallyActive(initial, modName)) {
+      return { isActive: true, params: {}, activationTime: 0 };
+    }
+    return { isActive: false, params: {}, activationTime: 0 };
+  }
+
   private updateActor(actor: DynamicObject, objDef: ObjectDefinition, event: SequenceEvent, progress: number): void {
     const tracks = (objDef.Keyframes || [[]]) as ObjectKeyframe[][];
 
@@ -463,7 +500,7 @@ export class AnimationState {
     const totalOffsets = { position: { x: 0, y: 0, z: 0 }, scale: 1, rotation: 0, alpha: 0, scaleX: 0, scaleY: 0 };
     for (const modName in this.modifiers) {
       const modDef = this.modifiers[modName];
-      const { isActive, params, activationTime } = getModifierStateAtProgressMultiTrack(tracks, progress, modName);
+      const { isActive, params, activationTime } = this.getModifierRuntimeState(tracks, objDef.Initial, progress, modName);
       if (isActive) {
         const timeSinceActiveProgress = progress - activationTime;
         const timeSinceActive = timeSinceActiveProgress * event.Duration / 60;
@@ -485,20 +522,23 @@ export class AnimationState {
     // --- POSITION (Component-wise) ---
     // 1. Interpolate X (Supports Easing.x)
     const posX = interpolatePropertyMultiTrack(tracks, progress, getPosX, getEasingX);
-    if (posX !== undefined) {
-      actor.x = posX + totalOffsets.position.x;
+    const baseX = posX ?? objDef.Initial?.pos?.x;
+    if (baseX !== undefined) {
+      actor.x = baseX + totalOffsets.position.x;
     }
 
     // 2. Interpolate Y (Supports Easing.y)
     const posY = interpolatePropertyMultiTrack(tracks, progress, getPosY, getEasingY);
-    if (posY !== undefined) {
-      actor.yOffset = posY + totalOffsets.position.y;
+    const baseY = posY ?? objDef.Initial?.pos?.y;
+    if (baseY !== undefined) {
+      actor.yOffset = baseY + totalOffsets.position.y;
     }
 
     // 3. Interpolate Z (Supports Easing.z)
     const posZ = interpolatePropertyMultiTrack(tracks, progress, getPosZ, getEasingZ);
-    if (posZ !== undefined) {
-      actor.z = posZ + totalOffsets.position.z;
+    const baseZ = posZ ?? objDef.Initial?.pos?.z;
+    if (baseZ !== undefined) {
+      actor.z = baseZ + totalOffsets.position.z;
     }
 
     // [REMOVED] The conflicting "basePosition" logic was here. 
@@ -651,7 +691,7 @@ export class AnimationState {
     const totalOffsets = { position: { x: 0, y: 0, z: 0 }, scale: 1, rotation: 0, alpha: 0 };
     for (const modName in this.modifiers) {
       const modDef = this.modifiers[modName];
-      const { isActive, params, activationTime } = getModifierStateAtProgressMultiTrack(tracks, progress, modName);
+      const { isActive, params, activationTime } = this.getModifierRuntimeState(tracks, modelDef.Initial, progress, modName);
       if (!isActive) continue;
 
       const timeSinceActive = (progress - activationTime) * event.Duration / 60;
