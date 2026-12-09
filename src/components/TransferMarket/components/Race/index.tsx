@@ -261,13 +261,18 @@ function configureSpriteMaterial(
 			.replace(
 				mapFragment,
 				`${mapFragment}
-				if (uUseMask == 1 && uMaskDest.z > 0.0 && uMaskDest.w > 0.0) {
-					vec2 maskCoord = (vMaskLocalCoord - uMaskDest.xy) / uMaskDest.zw;
-					if (all(greaterThanEqual(maskCoord, vec2(0.0))) &&
-						all(lessThanEqual(maskCoord, vec2(1.0)))) {
-						vec2 maskUv = uMaskSource.xy + maskCoord * uMaskSource.zw;
-						diffuseColor *= texture2D(map, maskUv).a;
+				if (uUseMask == 1) {
+					float maskAlpha = 0.0;
+					if (uMaskDest.z > 0.0 && uMaskDest.w > 0.0) {
+						vec2 maskCoord = (vMaskLocalCoord - uMaskDest.xy) / uMaskDest.zw;
+						vec2 inBounds = step(vec2(0.0), maskCoord) * step(maskCoord, vec2(1.0));
+						float inside = inBounds.x * inBounds.y;
+						if (inside > 0.0) {
+							vec2 maskUv = uMaskSource.xy + maskCoord * uMaskSource.zw;
+							maskAlpha = texture2D(map, maskUv).a * inside;
+						}
 					}
+					diffuseColor *= maskAlpha;
 				}`
 			);
 
@@ -285,7 +290,7 @@ function configureSpriteMaterial(
 			);
 		}
 	};
-	material.customProgramCacheKey = () => `race-scene-alpha-mask-v1-fog-${fogEnabled}`;
+	material.customProgramCacheKey = () => `race-scene-alpha-mask-v2-fog-${fogEnabled}`;
 }
 
 function configureModelColorCorrection(

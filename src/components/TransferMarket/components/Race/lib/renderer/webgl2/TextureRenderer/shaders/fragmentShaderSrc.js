@@ -35,17 +35,17 @@ void main() {
 
     // --- MASK LOGIC ---
     if (uUseMask == 1) {
-        vec2 relativePos = (vLocalCoord - uMaskDest.xy) / uMaskDest.zw;
-        if (relativePos.x >= 0.0 && relativePos.x <= 1.0 &&
-            relativePos.y >= 0.0 && relativePos.y <= 1.0) {
-            
-            vec2 maskUV = uMaskSource.xy + relativePos * uMaskSource.zw;
-            float maskAlpha = texture(uMask, maskUV).a;
-            final_color *= maskAlpha;
-            final_color *= maskAlpha;
-        } 
-        // Else: Outside the mask definition, we do nothing (Alpha *= 1.0).
-        // This ensures the object remains visible outside the masked area.
+        float maskAlpha = 0.0;
+        if (uMaskDest.z > 0.0 && uMaskDest.w > 0.0) {
+            vec2 relativePos = (vLocalCoord - uMaskDest.xy) / uMaskDest.zw;
+            vec2 inBounds = step(vec2(0.0), relativePos) * step(relativePos, vec2(1.0));
+            float inside = inBounds.x * inBounds.y;
+            if (inside > 0.0) {
+                vec2 maskUV = uMaskSource.xy + relativePos * uMaskSource.zw;
+                maskAlpha = texture(uMask, maskUV).a * inside;
+            }
+        }
+        final_color *= maskAlpha;
     }
 
     vec4 fog_color = vec4(uFog * final_color.a, final_color.a);

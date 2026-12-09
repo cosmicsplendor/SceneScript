@@ -588,7 +588,9 @@ export class AnimationState {
 
     // --- MASK ---
     if (objDef.Initial?.mask) {
-      if (!actor.maskFrame) actor.maskFrame = objDef.Initial.mask.frame;
+      if (objDef.Initial.mask.frame) {
+        actor.maskFrame = objDef.Initial.mask.frame;
+      }
       if (!actor.maskDest && objDef.Initial.mask.dest) {
         actor.maskDest = { ...objDef.Initial.mask.dest };
       }
@@ -597,6 +599,8 @@ export class AnimationState {
     const maskDest = interpolatePropertyMultiTrack(tracks, progress, kf => kf.MaskDest, kf => kf.Easing?.MaskDest);
     if (maskDest) {
       actor.maskDest = maskDest;
+    } else if (objDef.Initial?.mask?.dest) {
+      actor.maskDest = { ...objDef.Initial.mask.dest };
     }
 
     // --- CLIP AND FRAME ---
