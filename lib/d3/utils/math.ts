@@ -42,10 +42,90 @@ export const normalize = (x: number, y: number) => { // returns unit vector
     return { x: x / magnitude, y: y / magnitude }
 }
 
+const sampleBezier = (t: number, p1: number, p2: number) =>
+    ((1 - 3 * p2 + 3 * p1) * t + (3 * p2 - 6 * p1)) * t * t + 3 * p1 * t;
+
+const sampleBezierSlope = (t: number, p1: number, p2: number) =>
+    (3 * (1 - 3 * p2 + 3 * p1) * t + 2 * (3 * p2 - 6 * p1)) * t + 3 * p1;
+
+/** Builds a single-argument CSS-style cubic-bezier easing function from control points. */
+const cubicBezier = (x1: number, y1: number, x2: number, y2: number) => (x: number): number => {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    let t = x;
+    for (let i = 0; i < 6; i++) {
+        const err = sampleBezier(t, x1, x2) - x;
+        if (Math.abs(err) < 1e-6) return sampleBezier(t, y1, y2);
+        const slope = sampleBezierSlope(t, x1, x2);
+        if (Math.abs(slope) < 1e-6) break;
+        t -= err / slope;
+    }
+    let lo = 0;
+    let hi = 1;
+    t = clamp(0, 1, t);
+    for (let i = 0; i < 12; i++) {
+        const val = sampleBezier(t, x1, x2);
+        if (Math.abs(val - x) < 1e-6) break;
+        if (val < x) lo = t;
+        else hi = t;
+        t = (lo + hi) * 0.5;
+    }
+    return sampleBezier(t, y1, y2);
+};
+
+/** Combines an ease-out entry on [0, 0.5] with an ease-in exit on [0.5, 1] for mid-motion hover. */
+const makeOutIn = (
+    outFn: (x: number) => number,
+    inFn: (x: number) => number
+) => (x: number): number => (x < 0.5 ? outFn(2 * x) * 0.5 : 0.5 + inFn(2 * x - 1) * 0.5);
+
+const makeBackIn = (c: number) => (x: number): number => (c + 1) * x * x * x - c * x * x;
+
+const makeBackOut = (c: number) => (x: number): number =>
+    1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2);
+
+const makeBackInOut = (c: number) => (x: number): number => {
+    const s = c * 1.525;
+    return x < 0.5
+        ? (Math.pow(2 * x, 2) * ((s + 1) * 2 * x - s)) / 2
+        : (Math.pow(2 * x - 2, 2) * ((s + 1) * (x * 2 - 2) + s) + 2) / 2;
+};
+
+const makeSteps = (steps: number) => (x: number): number => {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    return Math.floor(x * steps) / steps;
+};
+
+const makeStaircase = (steps: number) => (x: number): number => {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    return (Math.floor(x * steps) + easingFns.cubicInOut((x * steps) % 1)) / steps;
+};
+
+/** Damped cosine spring normalized so f(0) = 0 and f(1) = 1. */
+const makeNormalizedSpring = (damping: number, frequency: number) => {
+    const raw = (x: number) => 1 - Math.exp(-damping * x) * Math.cos(frequency * x);
+    const endValue = raw(1);
+    return (x: number): number => {
+        if (x <= 0) return 0;
+        if (x >= 1) return 1;
+        return raw(x) / endValue;
+    };
+};
+
 export const easingFns: EasingFns = {
     linear(x) {
         return x
     },
+    ease: cubicBezier(0.25, 0.1, 0.25, 1),
+    easeIn: cubicBezier(0.42, 0, 1, 1),
+    easeOut: cubicBezier(0, 0, 0.58, 1),
+    easeInOut: cubicBezier(0.42, 0, 0.58, 1),
+    snappy: cubicBezier(0.2, 0, 0, 1),
+    anticipate: cubicBezier(0.36, 0, 0.66, -0.56),
+    overshoot: cubicBezier(0.34, 1.56, 0.64, 1),
+    whipInOut: cubicBezier(0.85, 0, 0.15, 1),
     quadIn(x) {
         return x * x
     },
@@ -114,20 +194,18 @@ export const easingFns: EasingFns = {
             ? (1 - Math.sqrt(1 - Math.pow(2 * x, 2))) / 2
             : (Math.sqrt(1 - Math.pow(-2 * x + 2, 2)) + 1) / 2
     },
-    backIn(x) {
-        const c = 1.70158
-        return (c + 1) * x * x * x - c * x * x
-    },
-    backOut(x) {
-        const c = 1.70158
-        return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2)
-    },
-    backInOut(x) {
-        const c = 1.70158 * 1.525
-        return x < 0.5
-            ? (Math.pow(2 * x, 2) * ((c + 1) * 2 * x - c)) / 2
-            : (Math.pow(2 * x - 2, 2) * ((c + 1) * (x * 2 - 2) + c) + 2) / 2
-    },
+    quadOutIn: makeOutIn(x => easingFns.quadOut(x), x => easingFns.quadIn(x)),
+    cubicOutIn: makeOutIn(x => easingFns.cubicOut(x), x => easingFns.cubicIn(x)),
+    quartOutIn: makeOutIn(x => easingFns.quartOut(x), x => easingFns.quartIn(x)),
+    sineOutIn: makeOutIn(x => easingFns.sineOut(x), x => easingFns.sineIn(x)),
+    expoOutIn: makeOutIn(x => easingFns.expoOut(x), x => easingFns.expoIn(x)),
+    circOutIn: makeOutIn(x => easingFns.circOut(x), x => easingFns.circIn(x)),
+    backIn: makeBackIn(1.70158),
+    backOut: makeBackOut(1.70158),
+    backInOut: makeBackInOut(1.70158),
+    backInStrong: makeBackIn(2.6),
+    backOutStrong: makeBackOut(2.6),
+    backInOutStrong: makeBackInOut(2.6),
     elasticIn(x) {
         const c = (2 * Math.PI) / 3
         return x === 0 ? 0 : x === 1 ? 1 : -Math.pow(2, 10 * x - 10) * Math.sin((x * 10 - 10.75) * c)
@@ -173,6 +251,19 @@ export const easingFns: EasingFns = {
     step(x) {
         return x < 1 ? 0 : 1
     },
+    stepStart(x) {
+        return x <= 0 ? 0 : 1
+    },
+    stepMid(x) {
+        return x < 0.5 ? 0 : 1
+    },
+    steps2: makeSteps(2),
+    steps3: makeSteps(3),
+    steps4: makeSteps(4),
+    steps6: makeSteps(6),
+    steps8: makeSteps(8),
+    steps12: makeSteps(12),
+    steps24: makeSteps(24),
     lateCommit(x) {
         return x * x / (x * x + (1 - x))
     },
@@ -209,18 +300,45 @@ export const easingFns: EasingFns = {
     spring(x: number) {
         return 1 + (-Math.exp(-6.9 * x) * Math.cos(-20 * x));
     },
+    springSoft: makeNormalizedSpring(5.5, 12),
+    springSnappy: makeNormalizedSpring(8.5, 22),
     slingshot(x: number) {
         return x < 0.5
             ? 4 * x * x * x - 0.5 * x  // Anticipation
             : 1 - Math.pow(-2 * x + 2, 3) / 2; // Soft landing
     },
-    staircase(x: number) {
-        const steps = 5; // Configurable
-        return (Math.floor(x * steps) + easingFns.cubicInOut((x * steps) % 1)) / steps;
+    staircase: makeStaircase(100),
+    staircase3: makeStaircase(3),
+    staircase4: makeStaircase(4),
+    staircase5: makeStaircase(5),
+    staircase8: makeStaircase(8),
+    staircase12: makeStaircase(12),
+    holdSineOut(x, finishAt = 0.5) {
+        if (x <= 0) return 0;
+        if (finishAt <= 0 || x >= finishAt) return 1;
+        return Math.sin(((x / finishAt) * Math.PI) / 2);
     },
-    staircase12(x: number) {
-        const steps = 12; // Configurable
-        return (Math.floor(x * steps) + easingFns.cubicInOut((x * steps) % 1)) / steps;
+    earlyOut(x, finishAt = 0.5) {
+        if (x <= 0) return 0;
+        if (finishAt <= 0 || x >= finishAt) return 1;
+        return easingFns.cubicOut(x / finishAt);
+    },
+    lateIn(x, startAt = 0.5) {
+        if (x <= startAt) return 0;
+        if (startAt >= 1 || x >= 1) return 1;
+        return easingFns.cubicIn((x - startAt) / (1 - startAt));
+    },
+    pingPong(x) {
+        if (x <= 0 || x >= 1) return 0;
+        return x < 0.5 ? 2 * x : 2 * (1 - x);
+    },
+    pingPongSmooth(x) {
+        if (x <= 0 || x >= 1) return 0;
+        return (1 - Math.cos(2 * Math.PI * x)) / 2;
+    },
+    bellCurve(x) {
+        if (x <= 0 || x >= 1) return 0;
+        return Math.sin(Math.PI * x);
     }
 }
 /**
