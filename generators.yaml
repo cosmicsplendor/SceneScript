@@ -1,0 +1,32 @@
+- IDPrefix: vert
+  Count: 16
+  Variables:
+    x: -50 + i * 15
+    z: 30000
+    y: -7900
+    t0: 0
+    t1: 10
+    scale: 74
+    delX: -100
+  Initial: { pos: { x: vars.x, y: vars.y, z: vars.z }, scale: vars.scale, frame: grid_vert, overlay: "#999999" }
+  Keyframes:
+    - Time: vars.t0
+      Position: { x: vars.x, y: vars.y, z: vars.z}
+    - Time: vars.t1
+      Position: { x: vars.x + vars.delX, y: vars.y, z: vars.z}
+- IDPrefix: hor
+  Count: 6
+  Variables:
+    x: 0 + Math.floor(i/3) * 98 
+    z: 30000
+    y: -4000 + (i%3) * 6000
+    t0: 0
+    t1: 10
+    scale: 74
+    delX: -100
+  Initial: { pos: { x: vars.x, y: vars.y, z: vars.z }, scale: vars.scale, frame: grid_hor, overlay: "#999999" }
+  Keyframes:
+    - Time: vars.t0
+      Position: { x: vars.x, y: vars.y, z: vars.z}
+    - Time: vars.t1
+      Position: { x: vars.x + vars.delX, y: vars.y, z: vars.z}
