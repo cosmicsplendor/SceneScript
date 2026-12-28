@@ -19,6 +19,7 @@ import './tailwind.css';
 import './fonts.css';
 
 const STORAGE_KEY = 'scene-script-animation-yaml';
+const THEME_STORAGE_KEY = 'scene-script-editor-theme';
 const FPS = 60;
 
 type ThemeMode = 'dark' | 'light';
@@ -331,7 +332,14 @@ const CodeEditor: React.FC<{
 };
 
 const EditorApp = () => {
-  const [mode, setMode] = useState<ThemeMode>('dark');
+  const [mode, setMode] = useState<ThemeMode>(() => {
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      return saved === 'light' || saved === 'dark' ? saved : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
   const [leftTab, setLeftTab] = useState<'code' | 'ui'>('code');
   const [uiTab, setUiTab] = useState<'camera' | 'models' | 'objects'>('objects');
   const [source, setSource] = useState(loadInitialYaml);
@@ -490,6 +498,14 @@ const EditorApp = () => {
       if (autosaveTimerRef.current === timeout) autosaveTimerRef.current = null;
     };
   }, [validation, source]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, mode);
+    } catch {
+      // Ignore storage quota or privacy-mode errors.
+    }
+  }, [mode]);
 
   // Apply UI edits immediately and cancel pending typing debounces.
   const commitFromUi = (nextSource: string) => {
