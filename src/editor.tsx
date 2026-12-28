@@ -10,6 +10,115 @@ import './fonts.css';
 const STORAGE_KEY = 'scene-script-animation-yaml';
 const FPS = 60;
 
+type ThemeMode = 'dark' | 'light';
+
+type Palette = {
+  appBg: string;
+  text: string;
+  border: string;
+  buttonBg: string;
+  buttonBorder: string;
+  buttonText: string;
+  segmentBg: string;
+  segmentActiveBg: string;
+  segmentActiveText: string;
+  editorBg: string;
+  editorText: string;
+  errorBg: string;
+  errorText: string;
+  mainBg: string;
+  timelineBg: string;
+  trackLabelBg: string;
+  trackRowBorder: string;
+  laneBg: string;
+  rulerBg: string;
+  rulerBorder: string;
+  tickBorder: string;
+  muted: string;
+  subtle: string;
+  timeText: string;
+  sequenceA: string;
+  sequenceB: string;
+  objectClip: string;
+  playhead: string;
+};
+
+const PALETTES: Record<ThemeMode, Palette> = {
+  dark: {
+    appBg: '#111',
+    text: '#eee',
+    border: '#333',
+    buttonBg: '#292929',
+    buttonBorder: '#444',
+    buttonText: '#ddd',
+    segmentBg: '#242424',
+    segmentActiveBg: '#3b6ea5',
+    segmentActiveText: '#fff',
+    editorBg: '#151515',
+    editorText: '#d6deeb',
+    errorBg: '#461818',
+    errorText: '#ffb4b4',
+    mainBg: '#0b0b0b',
+    timelineBg: '#171717',
+    trackLabelBg: '#1b1b1b',
+    trackRowBorder: '#292929',
+    laneBg: '#141414',
+    rulerBg: '#1a1a1a',
+    rulerBorder: '#303030',
+    tickBorder: '#555',
+    muted: '#777',
+    subtle: '#303030',
+    timeText: '#bbb',
+    sequenceA: '#42627a',
+    sequenceB: '#5a4777',
+    objectClip: '#4a734f',
+    playhead: '#ff4d67',
+  },
+  light: {
+    appBg: '#f5f5f7',
+    text: '#1c1c1e',
+    border: '#d8d8dc',
+    buttonBg: '#ffffff',
+    buttonBorder: '#c8c8cc',
+    buttonText: '#1c1c1e',
+    segmentBg: '#ffffff',
+    segmentActiveBg: '#3b6ea5',
+    segmentActiveText: '#fff',
+    editorBg: '#ffffff',
+    editorText: '#20303f',
+    errorBg: '#fdecec',
+    errorText: '#a11b1b',
+    mainBg: '#ffffff',
+    timelineBg: '#f2f2f4',
+    trackLabelBg: '#ececef',
+    trackRowBorder: '#e2e2e6',
+    laneBg: '#fafafa',
+    rulerBg: '#f0f0f2',
+    rulerBorder: '#d8d8dc',
+    tickBorder: '#c0c0c4',
+    muted: '#8a8a8e',
+    subtle: '#d8d8dc',
+    timeText: '#4a4a4e',
+    sequenceA: '#9dbfd6',
+    sequenceB: '#b8a9d4',
+    objectClip: '#a8cfab',
+    playhead: '#e0344f',
+  },
+};
+
+const SunIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+    <circle cx="12" cy="12" r="4" />
+    <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+  </svg>
+);
+
+const MoonIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+  </svg>
+);
+
 const PLACEHOLDER_YAML = `# Basic RaceScene proof of concept
 Clips:
   pulse:
@@ -80,12 +189,15 @@ const loadInitialYaml = () => {
 };
 
 const EditorApp = () => {
+  const [mode, setMode] = useState<ThemeMode>('dark');
   const [source, setSource] = useState(loadInitialYaml);
   const [error, setError] = useState<string | null>(null);
   const [currentFrame, setCurrentFrame] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const playerRef = useRef<PlayerRef>(null);
   const laneRef = useRef<HTMLDivElement>(null);
+
+  const c = PALETTES[mode];
 
   const parsed = useMemo(() => {
     try {
@@ -208,11 +320,11 @@ const EditorApp = () => {
   };
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '42% 58%', height: '100vh', background: '#111', color: '#eee' }}>
-      <section style={{ display: 'flex', flexDirection: 'column', minWidth: 0, borderRight: '1px solid #333' }}>
-        <header style={{ height: 44, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 12px', borderBottom: '1px solid #333' }}>
+    <div style={{ display: 'grid', gridTemplateColumns: '42% 58%', height: '100vh', background: c.appBg, color: c.text }}>
+      <section style={{ display: 'flex', flexDirection: 'column', minWidth: 0, borderRight: `1px solid ${c.border}` }}>
+        <header style={{ height: 44, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 12px', borderBottom: `1px solid ${c.border}` }}>
           <strong>animation.yaml</strong>
-          <button onClick={reset} style={{ color: '#ddd', background: '#292929', border: '1px solid #444', borderRadius: 4, padding: '5px 8px' }}>
+          <button onClick={reset} style={{ color: c.buttonText, background: c.buttonBg, border: `1px solid ${c.buttonBorder}`, borderRadius: 4, padding: '5px 8px' }}>
             Reset
           </button>
         </header>
@@ -227,22 +339,52 @@ const EditorApp = () => {
             border: 0,
             outline: 0,
             padding: 14,
-            background: '#151515',
-            color: '#d6deeb',
+            background: c.editorBg,
+            color: c.editorText,
             font: '13px/1.55 Consolas, Monaco, monospace',
           }}
         />
         {error && (
-          <div style={{ maxHeight: 90, overflow: 'auto', padding: '8px 12px', background: '#461818', color: '#ffb4b4', fontSize: 12 }}>
+          <div style={{ maxHeight: 90, overflow: 'auto', padding: '8px 12px', background: c.errorBg, color: c.errorText, fontSize: 12 }}>
             {error}
           </div>
         )}
       </section>
 
-      <main style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, background: '#0b0b0b' }}>
+      <main style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, background: c.mainBg }}>
+        <div style={{ height: 44, flex: '0 0 44px', display: 'flex', alignItems: 'center', gap: 10, padding: '0 12px', borderBottom: `1px solid ${c.border}` }}>
+          <span style={{ fontSize: 12, color: c.muted }}>Theme</span>
+          <div style={{ display: 'inline-flex', border: `1px solid ${c.border}`, borderRadius: 6, overflow: 'hidden' }}>
+            {(['dark', 'light'] as const).map((option) => {
+              const active = mode === option;
+              return (
+                <button
+                  key={option}
+                  onClick={() => setMode(option)}
+                  title={`Switch to ${option} mode`}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '5px 10px',
+                    fontSize: 12,
+                    cursor: 'pointer',
+                    border: 0,
+                    background: active ? c.segmentActiveBg : c.segmentBg,
+                    color: active ? c.segmentActiveText : c.buttonText,
+                  }}
+                >
+                  {option === 'dark' ? <MoonIcon /> : <SunIcon />}
+                  {option === 'dark' ? 'Dark' : 'Light'}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {parsed ? (
           <>
-            <div style={{ flex: '1 1 58%', minHeight: 220, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '12px 16px' }}>
+            <div style={{ flex: '1 1 62%', minHeight: 220, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '12px 16px' }}>
               <Player
                 ref={playerRef}
                 component={Preview}
@@ -256,38 +398,38 @@ const EditorApp = () => {
               />
             </div>
 
-            <section style={{ flex: '0 0 42%', minHeight: 190, borderTop: '1px solid #333', background: '#171717', display: 'flex', flexDirection: 'column' }}>
-              <div style={{ height: 38, display: 'flex', alignItems: 'center', gap: 8, padding: '0 10px', borderBottom: '1px solid #303030' }}>
+            <section style={{ flex: '0 0 34%', minHeight: 170, borderTop: `1px solid ${c.border}`, background: c.timelineBg, display: 'flex', flexDirection: 'column' }}>
+              <div style={{ height: 38, display: 'flex', alignItems: 'center', gap: 8, padding: '0 10px', borderBottom: `1px solid ${c.subtle}` }}>
                 <button
                   onClick={() => playerRef.current?.toggle()}
                   aria-label={isPlaying ? 'Pause' : 'Play'}
-                  style={{ width: 28, height: 28, border: '1px solid #464646', borderRadius: 4, background: '#242424', color: '#eee' }}
+                  style={{ width: 28, height: 28, border: `1px solid ${c.buttonBorder}`, borderRadius: 4, background: c.buttonBg, color: c.text }}
                 >
                   {isPlaying ? 'II' : '▶'}
                 </button>
                 <button
                   onClick={() => seek(0)}
                   aria-label="Go to start"
-                  style={{ width: 28, height: 28, border: '1px solid #464646', borderRadius: 4, background: '#242424', color: '#eee' }}
+                  style={{ width: 28, height: 28, border: `1px solid ${c.buttonBorder}`, borderRadius: 4, background: c.buttonBg, color: c.text }}
                 >
                   |◀
                 </button>
-                <span style={{ font: '12px Consolas, Monaco, monospace', color: '#bbb' }}>
+                <span style={{ font: '12px Consolas, Monaco, monospace', color: c.timeText }}>
                   {String(Math.floor(currentFrame / FPS)).padStart(2, '0')}:{String(currentFrame % FPS).padStart(2, '0')} / {String(Math.floor(durationInFrames / FPS)).padStart(2, '0')}:{String(durationInFrames % FPS).padStart(2, '0')}
                 </span>
-                <span style={{ marginLeft: 'auto', fontSize: 12, color: '#777' }}>{durationInFrames} frames · {FPS} fps</span>
+                <span style={{ marginLeft: 'auto', fontSize: 12, color: c.muted }}>{durationInFrames} frames · {FPS} fps</span>
               </div>
 
               <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: '120px 1fr', overflow: 'hidden' }}>
-                <div style={{ borderRight: '1px solid #303030', background: '#1b1b1b', overflow: 'hidden' }}>
-                  <div style={{ height: 24, borderBottom: '1px solid #303030', padding: '6px 8px 0', fontSize: 11, color: '#777' }}>TRACKS</div>
+                <div style={{ borderRight: `1px solid ${c.subtle}`, background: c.trackLabelBg, overflow: 'hidden' }}>
+                  <div style={{ height: 24, borderBottom: `1px solid ${c.subtle}`, padding: '6px 8px 0', fontSize: 11, color: c.muted }}>TRACKS</div>
                   {timeline.sequences.map((item, index) => (
-                    <div key={`sequence-label-${index}`} style={{ height: 30, display: 'flex', alignItems: 'center', padding: '0 8px', borderBottom: '1px solid #292929', fontSize: 12 }}>
+                    <div key={`sequence-label-${index}`} style={{ height: 30, display: 'flex', alignItems: 'center', padding: '0 8px', borderBottom: `1px solid ${c.trackRowBorder}`, fontSize: 12 }}>
                       Sequence
                     </div>
                   ))}
                   {timeline.objectTracks.map((track) => (
-                    <div key={track.name} style={{ height: 30, display: 'flex', alignItems: 'center', padding: '0 8px', borderBottom: '1px solid #292929', fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <div key={track.name} style={{ height: 30, display: 'flex', alignItems: 'center', padding: '0 8px', borderBottom: `1px solid ${c.trackRowBorder}`, fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {track.name}
                     </div>
                   ))}
@@ -302,13 +444,13 @@ const EditorApp = () => {
                   onPointerMove={(event) => {
                     if (event.buttons === 1) seekFromPointer(event);
                   }}
-                  style={{ position: 'relative', overflowX: 'hidden', overflowY: 'auto', cursor: 'crosshair', touchAction: 'none', background: '#141414' }}
+                  style={{ position: 'relative', overflowX: 'hidden', overflowY: 'auto', cursor: 'crosshair', touchAction: 'none', background: c.laneBg }}
                 >
-                  <div style={{ height: 24, position: 'relative', borderBottom: '1px solid #303030', background: '#1a1a1a' }}>
+                  <div style={{ height: 24, position: 'relative', borderBottom: `1px solid ${c.rulerBorder}`, background: c.rulerBg }}>
                     {ticks.map((frame) => (
                       <span
                         key={frame}
-                        style={{ position: 'absolute', left: `${(frame / durationInFrames) * 100}%`, top: 5, borderLeft: '1px solid #555', paddingLeft: 4, fontSize: 9, color: '#777', height: 18 }}
+                        style={{ position: 'absolute', left: `${(frame / durationInFrames) * 100}%`, top: 5, borderLeft: `1px solid ${c.tickBorder}`, paddingLeft: 4, fontSize: 9, color: c.muted, height: 18 }}
                       >
                         {(frame / FPS).toFixed(frame % FPS === 0 ? 0 : 1)}s
                       </span>
@@ -316,7 +458,7 @@ const EditorApp = () => {
                   </div>
 
                   {timeline.sequences.map((item, index) => (
-                    <div key={`sequence-track-${index}`} style={{ height: 30, position: 'relative', borderBottom: '1px solid #292929' }}>
+                    <div key={`sequence-track-${index}`} style={{ height: 30, position: 'relative', borderBottom: `1px solid ${c.trackRowBorder}` }}>
                       <div
                         title={item.label}
                         style={{
@@ -326,7 +468,7 @@ const EditorApp = () => {
                           top: 5,
                           height: 20,
                           borderRadius: 3,
-                          background: index % 2 === 0 ? '#42627a' : '#5a4777',
+                          background: index % 2 === 0 ? c.sequenceA : c.sequenceB,
                           border: '1px solid rgba(255,255,255,.12)',
                           fontSize: 10,
                           lineHeight: '18px',
@@ -341,7 +483,7 @@ const EditorApp = () => {
                   ))}
 
                   {timeline.objectTracks.map((track) => (
-                    <div key={`track-${track.name}`} style={{ height: 30, position: 'relative', borderBottom: '1px solid #292929' }}>
+                    <div key={`track-${track.name}`} style={{ height: 30, position: 'relative', borderBottom: `1px solid ${c.trackRowBorder}` }}>
                       {track.clips.map((clip, index) => (
                         <div
                           key={`${track.name}-${index}`}
@@ -352,7 +494,7 @@ const EditorApp = () => {
                             top: 7,
                             height: 16,
                             borderRadius: 2,
-                            background: '#4a734f',
+                            background: c.objectClip,
                             border: '1px solid rgba(255,255,255,.1)',
                           }}
                         />
@@ -367,19 +509,19 @@ const EditorApp = () => {
                       top: 0,
                       bottom: 0,
                       width: 1,
-                      background: '#ff4d67',
+                      background: c.playhead,
                       pointerEvents: 'none',
                       zIndex: 5,
                     }}
                   >
-                    <div style={{ width: 9, height: 9, marginLeft: -4, background: '#ff4d67', clipPath: 'polygon(0 0,100% 0,100% 55%,50% 100%,0 55%)' }} />
+                    <div style={{ width: 9, height: 9, marginLeft: -4, background: c.playhead, clipPath: 'polygon(0 0,100% 0,100% 55%,50% 100%,0 55%)' }} />
                   </div>
                 </div>
               </div>
             </section>
           </>
         ) : (
-          <div style={{ color: '#aaa' }}>Fix the YAML to preview</div>
+          <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: c.muted }}>Fix the YAML to preview</div>
         )}
       </main>
     </div>
