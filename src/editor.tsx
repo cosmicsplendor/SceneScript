@@ -14,7 +14,7 @@ import { RaceScene } from './components/TransferMarket/components/Race';
 import { createRaceSchema, formatZodIssues, type FrameRegistry } from './components/TransferMarket/components/Race/schema';
 import { ObjectsPanel } from './editor/ObjectsPanel';
 import { getActiveSequence, hashText } from './editor/yamlOps';
-import { StepPrefsProvider, type ControlColors } from './editor/NumberField';
+import type { ControlColors } from './editor/SliderField';
 import './tailwind.css';
 import './fonts.css';
 
@@ -351,6 +351,7 @@ const EditorApp = () => {
   const [isPlaying, setIsPlaying] = useState(false);
   const playerRef = useRef<PlayerRef>(null);
   const laneRef = useRef<HTMLDivElement>(null);
+  const leftSectionRef = useRef<HTMLElement>(null);
   const previewTimerRef = useRef<number | null>(null);
   const errorTimerRef = useRef<number | null>(null);
   const autosaveTimerRef = useRef<number | null>(null);
@@ -626,6 +627,26 @@ const EditorApp = () => {
     };
   }, [lastGood, durationInFrames]);
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== 'Space' || event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
+
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      if (leftSectionRef.current?.contains(target)) return;
+      if (
+        target.isContentEditable ||
+        target.closest('input, textarea, select, [contenteditable="true"], .cm-editor')
+      ) return;
+
+      event.preventDefault();
+      playerRef.current?.toggle();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const seek = (frame: number) => {
     const safeFrame = Math.max(0, Math.min(durationInFrames - 1, Math.round(frame)));
     playerRef.current?.seekTo(safeFrame);
@@ -648,9 +669,8 @@ const EditorApp = () => {
   };
 
   return (
-    <StepPrefsProvider>
-      <div style={{ display: 'grid', gridTemplateColumns: '42% 58%', gridTemplateRows: '100vh', height: '100vh', overflow: 'hidden', background: c.appBg, color: c.text, userSelect: 'none', WebkitUserSelect: 'none' }}>
-      <section style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, overflow: 'hidden', borderRight: `1px solid ${c.border}` }}>
+    <div style={{ display: 'grid', gridTemplateColumns: '42% 58%', gridTemplateRows: '100vh', height: '100vh', overflow: 'hidden', background: c.appBg, color: c.text, userSelect: 'none', WebkitUserSelect: 'none' }}>
+      <section ref={leftSectionRef} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, overflow: 'hidden', borderRight: `1px solid ${c.border}` }}>
         <header style={{ height: 44, flex: '0 0 44px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '0 12px', borderBottom: `1px solid ${c.border}` }}>
           <div style={{ display: 'inline-flex', border: `1px solid ${c.border}`, borderRadius: 6, overflow: 'hidden' }}>
             {([
@@ -936,8 +956,7 @@ const EditorApp = () => {
           <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: c.muted }}>Fix the YAML to preview</div>
         )}
       </main>
-      </div>
-    </StepPrefsProvider>
+    </div>
   );
 };
 

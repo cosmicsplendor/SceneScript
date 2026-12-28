@@ -18,7 +18,7 @@ import {
   setObjectInitialPathInYaml,
   setObjectKeyframeFieldInYaml,
 } from './yamlOps';
-import { ControlColors, NumberField } from './NumberField';
+import { ControlColors, SliderField } from './SliderField';
 
 type KfPropKey = 'Position' | 'Scale' | 'Alpha' | 'Rotation' | 'Frame' | 'Flip';
 const KF_PROPS: KfPropKey[] = ['Position', 'Scale', 'Alpha', 'Rotation', 'Frame', 'Flip'];
@@ -403,46 +403,57 @@ export const ObjectsPanel: React.FC<ObjectsPanelProps> = ({
                       Flip
                     </label>
                   </div>
-                  <NumberField
+                  <SliderField
                     label="pos.x"
-                    fieldType="x"
                     value={initPos.x}
+                    min={-200}
+                    max={200}
+                    step={1}
                     disabled={disabled}
                     colors={colors}
                     onPreview={(v) => previewInitial(objIndex, ['pos', 'x'], v)}
                     onCommit={(v) => commitInitial(objIndex, ['pos', 'x'], v)}
                   />
-                  <NumberField
+                  <SliderField
                     label="pos.y"
-                    fieldType="y"
                     value={initPos.y}
+                    min={-100000}
+                    max={100000}
+                    step={100}
                     disabled={disabled}
                     colors={colors}
                     onPreview={(v) => previewInitial(objIndex, ['pos', 'y'], v)}
                     onCommit={(v) => commitInitial(objIndex, ['pos', 'y'], v)}
                   />
-                  <NumberField
+                  <SliderField
                     label="pos.z"
-                    fieldType="z"
                     value={initPos.z}
+                    min={-50000}
+                    max={100000}
+                    step={100}
                     disabled={disabled}
                     colors={colors}
                     onPreview={(v) => previewInitial(objIndex, ['pos', 'z'], v)}
                     onCommit={(v) => commitInitial(objIndex, ['pos', 'z'], v)}
                   />
-                  <NumberField
+                  <SliderField
                     label="scale"
-                    fieldType="objectScale"
                     value={initScale}
+                    min={0}
+                    max={500}
+                    step={1}
                     disabled={disabled}
                     colors={colors}
                     onPreview={(v) => previewInitial(objIndex, ['scale'], v)}
                     onCommit={(v) => commitInitial(objIndex, ['scale'], v)}
                   />
-                  <NumberField
+                  <SliderField
                     label="alpha"
-                    fieldType="alpha"
                     value={initAlpha}
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    clamp
                     disabled={disabled}
                     colors={colors}
                     onPreview={(v) => previewInitial(objIndex, ['alpha'], v)}
@@ -571,10 +582,13 @@ export const ObjectsPanel: React.FC<ObjectsPanelProps> = ({
 
                               {isKfOpen && (
                                 <div style={{ padding: '6px 8px', borderTop: `1px solid ${colors.border}`, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                                  <NumberField
+                                  <SliderField
                                     label="time"
-                                    fieldType="time"
                                     value={fraction}
+                                    min={0}
+                                    max={1}
+                                    step={0.01}
+                                    clamp
                                     disabled={disabled}
                                     colors={colors}
                                     onPreview={(f) => {
@@ -609,28 +623,34 @@ export const ObjectsPanel: React.FC<ObjectsPanelProps> = ({
                                           Remove
                                         </button>
                                       </div>
-                                      <NumberField
+                                      <SliderField
                                         label="x"
-                                        fieldType="x"
                                         value={kfPos.x}
+                                        min={-200}
+                                        max={200}
+                                        step={1}
                                         disabled={disabled}
                                         colors={colors}
                                         onPreview={(v) => previewKfField(objIndex, trackIndex, kfIndex, ['Position', 'x'], v)}
                                         onCommit={(v) => commitKfField(objIndex, trackIndex, kfIndex, ['Position', 'x'], v)}
                                       />
-                                      <NumberField
+                                      <SliderField
                                         label="y"
-                                        fieldType="y"
                                         value={kfPos.y}
+                                        min={-100000}
+                                        max={100000}
+                                        step={100}
                                         disabled={disabled}
                                         colors={colors}
                                         onPreview={(v) => previewKfField(objIndex, trackIndex, kfIndex, ['Position', 'y'], v)}
                                         onCommit={(v) => commitKfField(objIndex, trackIndex, kfIndex, ['Position', 'y'], v)}
                                       />
-                                      <NumberField
+                                      <SliderField
                                         label="z"
-                                        fieldType="z"
                                         value={kfPos.z}
+                                        min={-50000}
+                                        max={100000}
+                                        step={100}
                                         disabled={disabled}
                                         colors={colors}
                                         onPreview={(v) => previewKfField(objIndex, trackIndex, kfIndex, ['Position', 'z'], v)}
@@ -651,10 +671,12 @@ export const ObjectsPanel: React.FC<ObjectsPanelProps> = ({
                                           Remove
                                         </button>
                                       </div>
-                                      <NumberField
+                                      <SliderField
                                         label="scale"
-                                        fieldType="objectScale"
                                         value={kf.Scale}
+                                        min={0}
+                                        max={500}
+                                        step={1}
                                         disabled={disabled}
                                         colors={colors}
                                         onPreview={(v) => previewKfField(objIndex, trackIndex, kfIndex, ['Scale'], v)}
@@ -675,10 +697,13 @@ export const ObjectsPanel: React.FC<ObjectsPanelProps> = ({
                                           Remove
                                         </button>
                                       </div>
-                                      <NumberField
+                                      <SliderField
                                         label="alpha"
-                                        fieldType="alpha"
                                         value={kf.Alpha}
+                                        min={0}
+                                        max={1}
+                                        step={0.05}
+                                        clamp
                                         disabled={disabled}
                                         colors={colors}
                                         onPreview={(v) => previewKfField(objIndex, trackIndex, kfIndex, ['Alpha'], v)}
