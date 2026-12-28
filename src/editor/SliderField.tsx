@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 export interface ControlColors {
   text: string;
@@ -42,6 +42,10 @@ export function SliderField({
 }: Props) {
   const [live, setLive] = useState<{ v: number; lo: number; hi: number } | null>(null);
   const [text, setText] = useState<string | null>(null);
+  const holdDelayRef = useRef<number | null>(null);
+  const holdIntervalRef = useRef<number | null>(null);
+  const holdValRef = useRef(value);
+  const holdingRef = useRef(false);
 
   const v = live?.v ?? value;
   // widen the range for values outside it, and freeze it while dragging
@@ -57,9 +61,52 @@ export function SliderField({
     }
   };
 
-  const nudge = (d: number) => {
-    if (disabled) return;
-    commitIfValid(round(value + d));
+  const clearHoldTimers = () => {
+    if (holdDelayRef.current !== null) {
+      window.clearTimeout(holdDelayRef.current);
+      holdDelayRef.current = null;
+    }
+    if (holdIntervalRef.current !== null) {
+      window.clearInterval(holdIntervalRef.current);
+      holdIntervalRef.current = null;
+    }
+  };
+
+  useEffect(() => clearHoldTimers, []);
+
+  const startHold = (e: React.PointerEvent<HTMLButtonElement>, d: number) => {
+    if (disabled || e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    clearHoldTimers();
+    holdingRef.current = true;
+    const startLo = Math.min(lo, value);
+    const startHi = Math.max(hi, value);
+    holdValRef.current = value;
+
+    const applyStep = () => {
+      const next = bound(round(holdValRef.current + d));
+      holdValRef.current = next;
+      setLive({ v: next, lo: clamp ? min : Math.min(startLo, next), hi: clamp ? max : Math.max(startHi, next) });
+      onPreview(next);
+    };
+
+    applyStep();
+    holdDelayRef.current = window.setTimeout(() => {
+      holdDelayRef.current = null;
+      holdIntervalRef.current = window.setInterval(applyStep, 75);
+    }, 300);
+  };
+
+  const endHold = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    if (!holdingRef.current) return;
+    holdingRef.current = false;
+    clearHoldTimers();
+    commitIfValid(holdValRef.current);
+    setLive(null);
   };
 
   const release = () => {
@@ -130,10 +177,24 @@ export function SliderField({
         onBlur={typed}
         onKeyDown={(e) => e.key === 'Enter' && typed()}
       />
-      <button type="button" disabled={disabled} style={btnStyle} onClick={() => nudge(-step)}>
+      <button
+        type="button"
+        disabled={disabled}
+        style={btnStyle}
+        onPointerDown={(e) => startHold(e, -step)}
+        onPointerUp={endHold}
+        onPointerCancel={endHold}
+      >
         −
       </button>
-      <button type="button" disabled={disabled} style={btnStyle} onClick={() => nudge(step)}>
+      <button
+        type="button"
+        disabled={disabled}
+        style={btnStyle}
+        onPointerDown={(e) => startHold(e, step)}
+        onPointerUp={endHold}
+        onPointerCancel={endHold}
+      >
         +
       </button>
     </div>
