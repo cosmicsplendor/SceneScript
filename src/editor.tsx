@@ -3,6 +3,13 @@ import { createRoot } from 'react-dom/client';
 import { Player, PlayerRef } from '@remotion/player';
 import { AbsoluteFill } from 'remotion';
 import yaml from 'js-yaml';
+import { basicSetup } from 'codemirror';
+import { EditorView, keymap } from '@codemirror/view';
+import { Compartment, EditorState, Prec } from '@codemirror/state';
+import { copyLineDown, copyLineUp, deleteLine, indentWithTab, toggleComment } from '@codemirror/commands';
+import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { yaml as yamlLanguage } from '@codemirror/lang-yaml';
+import { tags } from '@lezer/highlight';
 import { RaceScene } from './components/TransferMarket/components/Race';
 import './tailwind.css';
 import './fonts.css';
@@ -188,6 +195,122 @@ const loadInitialYaml = () => {
   }
 };
 
+const darkHighlightStyle = HighlightStyle.define([
+  { tag: tags.comment, color: '#6a9955', fontStyle: 'italic' },
+  { tag: [tags.atom, tags.bool, tags.number, tags.null], color: '#b5cea8' },
+  { tag: [tags.string, tags.special(tags.string)], color: '#ce9178' },
+  { tag: [tags.propertyName, tags.attributeName], color: '#9cdcfe' },
+  { tag: [tags.keyword, tags.operatorKeyword], color: '#569cd6' },
+  { tag: tags.definitionKeyword, color: '#c586c0' },
+  { tag: [tags.operator, tags.punctuation], color: '#d4d4d4' },
+]);
+
+const lightHighlightStyle = HighlightStyle.define([
+  { tag: tags.comment, color: '#008000', fontStyle: 'italic' },
+  { tag: [tags.atom, tags.bool, tags.number, tags.null], color: '#098658' },
+  { tag: [tags.string, tags.special(tags.string)], color: '#a31515' },
+  { tag: [tags.propertyName, tags.attributeName], color: '#001080' },
+  { tag: [tags.keyword, tags.operatorKeyword], color: '#0000ff' },
+  { tag: tags.definitionKeyword, color: '#af00db' },
+  { tag: [tags.operator, tags.punctuation], color: '#333' },
+]);
+
+const buildEditorTheme = (palette: Palette, dark: boolean) =>
+  EditorView.theme(
+    {
+      '&': { backgroundColor: palette.editorBg, color: palette.editorText, height: '100%' },
+      '.cm-scroller': { fontFamily: 'Consolas, Monaco, monospace', fontSize: '13px', lineHeight: '1.55', overflow: 'auto' },
+      '.cm-content': { padding: '10px 0', caretColor: palette.text },
+      '.cm-gutters': { backgroundColor: palette.editorBg, color: palette.muted, border: 'none', borderRight: `1px solid ${palette.border}` },
+      '.cm-activeLine': { backgroundColor: dark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.035)' },
+      '.cm-activeLineGutter': { backgroundColor: dark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.05)', color: palette.text },
+      '.cm-selectionBackground, &.cm-focused .cm-selectionBackground, .cm-content ::selection': { backgroundColor: dark ? '#264f78' : '#add6ff' },
+      '.cm-cursor, .cm-dropCursor': { borderLeftColor: palette.text },
+      '.cm-matchingBracket': { backgroundColor: dark ? 'rgba(120,180,255,0.25)' : 'rgba(0,90,180,0.18)', outline: '1px solid rgba(120,180,255,0.5)' },
+      '.cm-tooltip': { backgroundColor: palette.timelineBg, color: palette.text, border: `1px solid ${palette.border}` },
+    },
+    { dark },
+  );
+
+// VS Code style shortcuts layered on top of the defaults from basicSetup.
+const editorKeymap = Prec.high(
+  keymap.of([
+    { key: 'Mod-Shift-k', run: deleteLine },
+    { key: 'Mod-k Mod-c', run: toggleComment },
+    { key: 'Mod-Shift-ArrowUp', run: copyLineUp },
+    { key: 'Mod-Shift-ArrowDown', run: copyLineDown },
+    indentWithTab,
+  ]),
+);
+
+const CodeEditor: React.FC<{
+  value: string;
+  onChange: (next: string) => void;
+  palette: Palette;
+  dark: boolean;
+}> = ({ value, onChange, palette, dark }) => {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const themeCompartment = useRef(new Compartment());
+  const onChangeRef = useRef(onChange);
+  const paletteRef = useRef(palette);
+  const darkRef = useRef(dark);
+  const valueRef = useRef(value);
+
+  onChangeRef.current = onChange;
+  paletteRef.current = palette;
+  darkRef.current = dark;
+  valueRef.current = value;
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const view = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc: valueRef.current,
+        extensions: [
+          basicSetup,
+          yamlLanguage(),
+          themeCompartment.current.of([
+            buildEditorTheme(paletteRef.current, darkRef.current),
+            syntaxHighlighting(darkRef.current ? darkHighlightStyle : lightHighlightStyle),
+          ]),
+          editorKeymap,
+          EditorView.updateListener.of((update) => {
+            if (update.docChanged) onChangeRef.current(update.state.doc.toString());
+          }),
+        ],
+      }),
+    });
+    viewRef.current = view;
+    return () => {
+      view.destroy();
+      viewRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: themeCompartment.current.reconfigure([
+        buildEditorTheme(palette, dark),
+        syntaxHighlighting(dark ? darkHighlightStyle : lightHighlightStyle),
+      ]),
+    });
+  }, [palette, dark]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const current = view.state.doc.toString();
+    if (current !== value) {
+      view.dispatch({ changes: { from: 0, to: current.length, insert: value } });
+    }
+  }, [value]);
+
+  return <div ref={hostRef} style={{ flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden' }} />;
+};
+
 const EditorApp = () => {
   const [mode, setMode] = useState<ThemeMode>('dark');
   const [source, setSource] = useState(loadInitialYaml);
@@ -328,22 +451,7 @@ const EditorApp = () => {
             Reset
           </button>
         </header>
-        <textarea
-          value={source}
-          onChange={(event) => setSource(event.target.value)}
-          spellCheck={false}
-          style={{
-            flex: 1,
-            width: '100%',
-            resize: 'none',
-            border: 0,
-            outline: 0,
-            padding: 14,
-            background: c.editorBg,
-            color: c.editorText,
-            font: '13px/1.55 Consolas, Monaco, monospace',
-          }}
-        />
+        <CodeEditor value={source} onChange={setSource} palette={c} dark={mode === 'dark'} />
         {error && (
           <div style={{ maxHeight: 90, overflow: 'auto', padding: '8px 12px', background: c.errorBg, color: c.errorText, fontSize: 12 }}>
             {error}
