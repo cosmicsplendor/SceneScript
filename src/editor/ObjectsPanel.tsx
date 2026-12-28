@@ -406,9 +406,9 @@ export const ObjectsPanel: React.FC<ObjectsPanelProps> = ({
                   <SliderField
                     label="pos.x"
                     value={initPos.x}
-                    min={-200}
-                    max={200}
-                    step={1}
+                    min={-50}
+                    max={50}
+                    step={0.25}
                     disabled={disabled}
                     colors={colors}
                     onPreview={(v) => previewInitial(objIndex, ['pos', 'x'], v)}
@@ -417,9 +417,9 @@ export const ObjectsPanel: React.FC<ObjectsPanelProps> = ({
                   <SliderField
                     label="pos.y"
                     value={initPos.y}
-                    min={-100000}
-                    max={100000}
-                    step={100}
+                    min={-25000}
+                    max={25000}
+                    step={25}
                     disabled={disabled}
                     colors={colors}
                     onPreview={(v) => previewInitial(objIndex, ['pos', 'y'], v)}
@@ -428,9 +428,9 @@ export const ObjectsPanel: React.FC<ObjectsPanelProps> = ({
                   <SliderField
                     label="pos.z"
                     value={initPos.z}
-                    min={-50000}
-                    max={100000}
-                    step={100}
+                    min={-10000}
+                    max={50000}
+                    step={50}
                     disabled={disabled}
                     colors={colors}
                     onPreview={(v) => previewInitial(objIndex, ['pos', 'z'], v)}
@@ -440,8 +440,8 @@ export const ObjectsPanel: React.FC<ObjectsPanelProps> = ({
                     label="scale"
                     value={initScale}
                     min={0}
-                    max={500}
-                    step={1}
+                    max={250}
+                    step={0.5}
                     disabled={disabled}
                     colors={colors}
                     onPreview={(v) => previewInitial(objIndex, ['scale'], v)}
