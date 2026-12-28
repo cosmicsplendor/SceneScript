@@ -665,8 +665,13 @@ export const RaceScene: React.FC<{
 			return;
 		}
 
-		// Create a fresh canvas element to guarantee a clean WebGL context on every mount/HMR cycle
-		const canvas = document.createElement('canvas');
+		// Reuse the existing canvas when updating. Replacing the canvas element is
+		// briefly observable as a blank frame, even after the new scene is ready.
+		const existingCanvas = threeRef.current?.renderer.domElement;
+		const canvas =
+			existingCanvas && container.contains(existingCanvas)
+				? existingCanvas
+				: document.createElement('canvas');
 		canvas.width = width;
 		canvas.height = height;
 		canvas.style.width = '100%';
@@ -674,6 +679,9 @@ export const RaceScene: React.FC<{
 		canvas.style.position = 'absolute';
 		canvas.style.top = '0';
 		canvas.style.left = '0';
+		if (!canvas.parentElement) {
+			container.appendChild(canvas);
+		}
 
 		(async () => {
 			try {
@@ -1178,16 +1186,15 @@ export const RaceScene: React.FC<{
 					terrain,
 					terrainPosition: terrain?.position ?? null
 				};
-				container.replaceChildren(canvas);
+
+				// Paint the newly constructed scene onto the retained canvas before
+				// disposing the old renderer, so the browser never observes an empty swap.
+				animationState.updateActors(frame);
+				renderer.render(scene, camera);
 
 				if (previous) {
 					previous.terrain?.dispose();
 					previous.renderer.dispose();
-					try {
-						previous.renderer.forceContextLoss();
-					} catch (e) {
-						// Ignore if already lost
-					}
 					previous.scene.clear();
 					previous.actors.forEach((actor) => {
 						actor.geometry?.dispose();
