@@ -219,7 +219,22 @@ const buildEditorTheme = (palette: Palette, dark: boolean) =>
   EditorView.theme(
     {
       '&': { backgroundColor: palette.editorBg, color: palette.editorText, height: '100%', userSelect: 'text', WebkitUserSelect: 'text' },
-      '.cm-scroller': { fontFamily: 'Consolas, Monaco, monospace', fontSize: '13px', lineHeight: '1.55', overflow: 'auto' },
+      '.cm-scroller': {
+        fontFamily: 'Consolas, Monaco, monospace',
+        fontSize: '13px',
+        lineHeight: '1.55',
+        overflow: 'auto',
+        scrollbarColor: dark ? '#3a3a3a #151515' : '#c1c1c1 #f1f1f1',
+      },
+      '.cm-scroller::-webkit-scrollbar': { width: '12px', height: '12px' },
+      '.cm-scroller::-webkit-scrollbar-track': { background: dark ? '#151515' : '#f1f1f1' },
+      '.cm-scroller::-webkit-scrollbar-thumb': {
+        background: dark ? '#3a3a3a' : '#c1c1c1',
+        borderRadius: '6px',
+        border: `3px solid ${dark ? '#151515' : '#f1f1f1'}`,
+      },
+      '.cm-scroller::-webkit-scrollbar-thumb:hover': { background: dark ? '#4d4d4d' : '#a8a8a8' },
+      '.cm-scroller::-webkit-scrollbar-corner': { background: dark ? '#151515' : '#f1f1f1' },
       '.cm-content': { padding: '10px 0', caretColor: palette.text, userSelect: 'text', WebkitUserSelect: 'text' },
       '.cm-gutters': { backgroundColor: palette.editorBg, color: palette.muted, border: 'none', borderRight: `1px solid ${palette.border}` },
       '.cm-activeLine': { backgroundColor: dark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.035)' },
