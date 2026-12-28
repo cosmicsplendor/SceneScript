@@ -12,6 +12,9 @@ import { yaml as yamlLanguage } from '@codemirror/lang-yaml';
 import { tags } from '@lezer/highlight';
 import { RaceScene } from './components/TransferMarket/components/Race';
 import { createRaceSchema, formatZodIssues, type FrameRegistry } from './components/TransferMarket/components/Race/schema';
+import { ObjectsPanel } from './editor/ObjectsPanel';
+import { getActiveSequence, hashText } from './editor/yamlOps';
+import { StepPrefsProvider, type ControlColors } from './editor/NumberField';
 import './tailwind.css';
 import './fonts.css';
 
@@ -329,16 +332,39 @@ const CodeEditor: React.FC<{
 
 const EditorApp = () => {
   const [mode, setMode] = useState<ThemeMode>('dark');
+  const [leftTab, setLeftTab] = useState<'code' | 'ui'>('code');
+  const [uiTab, setUiTab] = useState<'camera' | 'models' | 'objects'>('objects');
   const [source, setSource] = useState(loadInitialYaml);
   const [error, setError] = useState<string | null>(null);
   const [frameNames, setFrameNames] = useState<FrameRegistry>(null);
   const [lastGood, setLastGood] = useState<any>(null);
+  const [previewOverride, setPreviewOverride] = useState<any>(null);
   const [currentFrame, setCurrentFrame] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const playerRef = useRef<PlayerRef>(null);
   const laneRef = useRef<HTMLDivElement>(null);
+  const previewTimerRef = useRef<number | null>(null);
+  const errorTimerRef = useRef<number | null>(null);
+  const autosaveTimerRef = useRef<number | null>(null);
+  const skipNextDebounceRef = useRef(false);
+  const lastSavedHashRef = useRef<string | null>(null);
 
   const c = PALETTES[mode];
+  const controlColors: ControlColors = useMemo(
+    () => ({
+      text: c.text,
+      muted: c.muted,
+      border: c.border,
+      inputBg: c.editorBg,
+      surfaceBg: c.timelineBg,
+      accent: c.segmentActiveBg,
+      danger: c.errorText,
+      dangerBg: c.errorBg,
+      buttonBg: c.buttonBg,
+      buttonBorder: c.buttonBorder,
+    }),
+    [c],
+  );
 
   // Load texture-atlas frame names so sprite references can be validated.
   useEffect(() => {
@@ -383,31 +409,125 @@ const EditorApp = () => {
 
   const stale = !validation.ok;
 
-  // Preview: commit ~100ms after typing stops, and only when parse + schema both pass.
+  const cancelTypingDebounces = () => {
+    if (previewTimerRef.current !== null) {
+      window.clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+    if (errorTimerRef.current !== null) {
+      window.clearTimeout(errorTimerRef.current);
+      errorTimerRef.current = null;
+    }
+    if (autosaveTimerRef.current !== null) {
+      window.clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+  };
+
+  // Preview: commit 125ms after typing stops, and only when parse + schema both pass.
   useEffect(() => {
+    if (skipNextDebounceRef.current) {
+      skipNextDebounceRef.current = false;
+      return;
+    }
     if (!validation.ok) return;
-    const timeout = window.setTimeout(() => setLastGood(validation.data), 100);
-    return () => window.clearTimeout(timeout);
+    const timeout = window.setTimeout(() => {
+      previewTimerRef.current = null;
+      setLastGood(validation.data);
+      setPreviewOverride(null);
+    }, 25);
+    previewTimerRef.current = timeout;
+    return () => {
+      window.clearTimeout(timeout);
+      if (previewTimerRef.current === timeout) previewTimerRef.current = null;
+    };
   }, [validation]);
 
-  // Errors: surface after ~1.5s of stillness, clear the instant the text is valid.
+  // Errors: surface after 1.5s of stillness, clear the instant the text is valid.
   useEffect(() => {
     if (validation.ok) {
       setError(null);
       return;
     }
-    const timeout = window.setTimeout(() => setError(validation.message), 1500);
-    return () => window.clearTimeout(timeout);
+    const timeout = window.setTimeout(() => {
+      errorTimerRef.current = null;
+      setError(validation.message);
+    }, 1500);
+    errorTimerRef.current = timeout;
+    return () => {
+      window.clearTimeout(timeout);
+      if (errorTimerRef.current === timeout) errorTimerRef.current = null;
+    };
   }, [validation]);
 
-  // Autosave: valid documents only, ~500ms after typing stops.
+  // Autosave: valid documents only, 500ms after typing stops, with a content hash check.
   useEffect(() => {
     if (!validation.ok) return;
     const timeout = window.setTimeout(() => {
-      localStorage.setItem(STORAGE_KEY, source);
+      autosaveTimerRef.current = null;
+      const nextHash = hashText(source);
+      let existingHash: string | null = lastSavedHashRef.current;
+      if (existingHash === null) {
+        try {
+          const existing = localStorage.getItem(STORAGE_KEY);
+          existingHash = existing !== null ? hashText(existing) : null;
+        } catch {
+          existingHash = null;
+        }
+      }
+      if (nextHash !== existingHash) {
+        try {
+          localStorage.setItem(STORAGE_KEY, source);
+          lastSavedHashRef.current = nextHash;
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
     }, 500);
-    return () => window.clearTimeout(timeout);
+    autosaveTimerRef.current = timeout;
+    return () => {
+      window.clearTimeout(timeout);
+      if (autosaveTimerRef.current === timeout) autosaveTimerRef.current = null;
+    };
   }, [validation, source]);
+
+  // Apply UI edits immediately and cancel pending typing debounces.
+  const commitFromUi = (nextSource: string) => {
+    cancelTypingDebounces();
+    skipNextDebounceRef.current = true;
+    setPreviewOverride(null);
+    setSource(nextSource);
+    try {
+      const data = yaml.load(nextSource);
+      if (data && typeof data === 'object' && !Array.isArray(data)) {
+        const result = schema.safeParse(data);
+        if (result.success) {
+          setLastGood(data);
+          setError(null);
+        }
+      }
+    } catch {
+      // Invalid YAML will be caught by the regular validation effect.
+    }
+  };
+
+  const handlePreviewMutate = (mutator: ((draft: any) => void) | null) => {
+    if (!mutator) {
+      setPreviewOverride(null);
+      return;
+    }
+    const base = lastGood;
+    if (!base) return;
+    const draft = JSON.parse(JSON.stringify(base));
+    mutator(draft);
+    setPreviewOverride(draft);
+  };
+
+  const previewData = previewOverride ?? lastGood;
+  const activeSequence = useMemo(
+    () => getActiveSequence(validation.ok ? validation.data : lastGood),
+    [validation, lastGood],
+  );
 
   const durationInFrames = useMemo(() => {
     if (!lastGood) return FPS * 5;
@@ -508,15 +628,104 @@ const EditorApp = () => {
   };
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '42% 58%', gridTemplateRows: '100vh', height: '100vh', overflow: 'hidden', background: c.appBg, color: c.text, userSelect: 'none', WebkitUserSelect: 'none' }}>
+    <StepPrefsProvider>
+      <div style={{ display: 'grid', gridTemplateColumns: '42% 58%', gridTemplateRows: '100vh', height: '100vh', overflow: 'hidden', background: c.appBg, color: c.text, userSelect: 'none', WebkitUserSelect: 'none' }}>
       <section style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, overflow: 'hidden', borderRight: `1px solid ${c.border}` }}>
-        <header style={{ height: 44, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 12px', borderBottom: `1px solid ${c.border}` }}>
-          <strong>animation.yaml</strong>
-          <button onClick={reset} style={{ color: c.buttonText, background: c.buttonBg, border: `1px solid ${c.buttonBorder}`, borderRadius: 4, padding: '5px 8px' }}>
+        <header style={{ height: 44, flex: '0 0 44px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '0 12px', borderBottom: `1px solid ${c.border}` }}>
+          <div style={{ display: 'inline-flex', border: `1px solid ${c.border}`, borderRadius: 6, overflow: 'hidden' }}>
+            {([
+              { id: 'code', label: 'Code' },
+              { id: 'ui', label: 'UI' },
+            ] as const).map((tab) => {
+              const active = leftTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setLeftTab(tab.id)}
+                  style={{
+                    padding: '4px 12px',
+                    fontSize: 12,
+                    fontWeight: active ? 600 : 400,
+                    cursor: 'pointer',
+                    border: 0,
+                    background: active ? c.segmentActiveBg : c.segmentBg,
+                    color: active ? c.segmentActiveText : c.buttonText,
+                  }}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+          <span style={{ fontSize: 12, color: c.muted, marginRight: 'auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            animation.yaml
+          </span>
+          <button onClick={reset} style={{ color: c.buttonText, background: c.buttonBg, border: `1px solid ${c.buttonBorder}`, borderRadius: 4, padding: '5px 8px', cursor: 'pointer' }}>
             Reset
           </button>
         </header>
-        <CodeEditor value={source} onChange={setSource} palette={c} dark={mode === 'dark'} />
+
+        {leftTab === 'code' ? (
+          <CodeEditor value={source} onChange={setSource} palette={c} dark={mode === 'dark'} />
+        ) : (
+          <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden', background: c.editorBg }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '6px 10px', borderBottom: `1px solid ${c.border}` }}>
+              {([
+                { id: 'camera', label: 'Camera' },
+                { id: 'models', label: 'Models' },
+                { id: 'objects', label: 'Objects' },
+              ] as const).map((sub) => {
+                const active = uiTab === sub.id;
+                return (
+                  <button
+                    key={sub.id}
+                    onClick={() => setUiTab(sub.id)}
+                    style={{
+                      padding: '4px 10px',
+                      fontSize: 12,
+                      cursor: 'pointer',
+                      borderRadius: 4,
+                      border: `1px solid ${active ? c.segmentActiveBg : c.border}`,
+                      background: active ? c.segmentActiveBg : c.segmentBg,
+                      color: active ? c.segmentActiveText : c.buttonText,
+                    }}
+                  >
+                    {sub.label}
+                  </button>
+                );
+              })}
+              {stale && (
+                <span style={{ marginLeft: 'auto', fontSize: 11, color: c.errorText }}>
+                  Fix YAML to edit
+                </span>
+              )}
+            </div>
+
+            {!activeSequence.event ? (
+              <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, textAlign: 'center', fontSize: 12, color: c.muted }}>
+                Set a top-level StartSequence matching an EventID in Sequence to edit it here.
+              </div>
+            ) : uiTab === 'objects' ? (
+              <ObjectsPanel
+                source={source}
+                event={activeSequence.event}
+                seqIndex={activeSequence.index}
+                seqStartFrame={activeSequence.startFrame}
+                frameNames={frameNames}
+                disabled={stale}
+                colors={controlColors}
+                onCommitYaml={commitFromUi}
+                onPreviewMutate={handlePreviewMutate}
+                onSeekFrame={seek}
+              />
+            ) : (
+              <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, textAlign: 'center', fontSize: 12, color: c.muted }}>
+                {uiTab === 'camera' ? 'Camera' : 'Models'} tab coming next (Objects tab built first for review).
+              </div>
+            )}
+          </div>
+        )}
+
         {error && (
           <div style={{ maxHeight: 90, overflow: 'auto', padding: '8px 12px', background: c.errorBg, color: c.errorText, fontSize: 12, whiteSpace: 'pre-wrap' }}>
             {error}
@@ -570,7 +779,7 @@ const EditorApp = () => {
               <Player
                 ref={playerRef}
                 component={Preview}
-                inputProps={{ data: lastGood }}
+                inputProps={{ data: previewData }}
                 durationInFrames={durationInFrames}
                 fps={FPS}
                 compositionWidth={1280}
@@ -707,7 +916,8 @@ const EditorApp = () => {
           <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: c.muted }}>Fix the YAML to preview</div>
         )}
       </main>
-    </div>
+      </div>
+    </StepPrefsProvider>
   );
 };
 
