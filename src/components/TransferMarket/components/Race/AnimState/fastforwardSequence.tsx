@@ -7,7 +7,6 @@ export default (animationData: any) => {
         (event: any) => event.EventID === startSequenceID
     );
     if (startIndex === -1) {
-        console.warn(`StartSequence "${startSequenceID}" not found in animation data`);
         return;
     }
 

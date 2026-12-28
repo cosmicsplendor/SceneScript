@@ -128,7 +128,6 @@ export function renormalizeKeyframeTimes(sequence: SequenceEvent[]): SequenceEve
             }
         }
 
-        console.log(newEvent)
         return newEvent;
     });
 }

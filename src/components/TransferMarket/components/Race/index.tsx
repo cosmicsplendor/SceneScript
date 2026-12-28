@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils';
-import { buildTerrain } from "./buildTerrain"
+import { buildTerrain, resetTerrainHeightAt } from "./buildTerrain"
 
 import {
 	AnimationState,
@@ -220,8 +220,7 @@ function setGlobalAssetCache(cache: CachedAssets) {
 
 function configureSpriteMaterial(
 	material: THREE.MeshBasicMaterial,
-	maskUniforms: NonNullable<DynamicObject['maskUniforms']>,
-	fogEnabled: boolean
+	maskUniforms: NonNullable<DynamicObject['maskUniforms']>
 ) {
 	material.onBeforeCompile = shader => {
 		const vertexCommon = '#include <common>';
@@ -276,21 +275,22 @@ function configureSpriteMaterial(
 				}`
 			);
 
-		if (fogEnabled) {
-			const fogInclude = '#include <fog_fragment>';
-			if (!shader.fragmentShader.includes(fogInclude)) {
-				throw new Error('Could not configure premultiplied-alpha fog for the RaceScene material.');
-			}
-			shader.fragmentShader = shader.fragmentShader.replace(
-				fogInclude,
-				`${fogInclude}
+		// Always include the premultiplied fog adjustment inside #ifdef USE_FOG so toggling
+		// scene.fog is handled entirely by Three's built-in fog define/uniforms without
+		// needing to recreate or recompile sprite materials.
+		const fogInclude = '#include <fog_fragment>';
+		if (!shader.fragmentShader.includes(fogInclude)) {
+			throw new Error('Could not configure premultiplied-alpha fog for the RaceScene material.');
+		}
+		shader.fragmentShader = shader.fragmentShader.replace(
+			fogInclude,
+			`${fogInclude}
 #ifdef USE_FOG
 			gl_FragColor.rgb -= fogColor * fogFactor * ( 1.0 - gl_FragColor.a );
 #endif`
-			);
-		}
+		);
 	};
-	material.customProgramCacheKey = () => `race-scene-alpha-mask-v2-fog-${fogEnabled}`;
+	material.customProgramCacheKey = () => 'race-scene-alpha-mask-v3-fog';
 }
 
 function configureModelColorCorrection(
@@ -353,6 +353,7 @@ interface ModelEntry {
 	meshes: THREE.Mesh[];
 	materials: ModelMaterialEntry[];
 	animation?: ModelAnimationState;
+	buildKey: string;
 }
 
 function parseModelLoopCount(loop: number | boolean | undefined, modelId: string): number {
@@ -608,6 +609,683 @@ async function loadAtlasAssets(): Promise<CachedAssets> {
 	return assets;
 }
 
+// --- Cached model asset loading ---
+// GLB/FBX fetches and parses are cached by resolved URL across scene data updates (and remounts).
+type LoadedModelAsset = { scene: THREE.Group; animations: THREE.AnimationClip[] };
+type TerrainBuildResult = Awaited<ReturnType<typeof buildTerrain>>;
+
+const modelAssetCache = new Map<string, LoadedModelAsset>();
+const modelAssetPromises = new Map<string, Promise<LoadedModelAsset>>();
+const sharedGltfLoader = new GLTFLoader();
+const sharedFbxLoader = new FBXLoader();
+
+function getModelAssetUrl(modelPath: unknown): string | null {
+	return typeof modelPath === 'string' && modelPath.length > 0 ? staticFile(modelPath) : null;
+}
+
+function loadModelAsset(modelPath: string, modelUrl: string): Promise<LoadedModelAsset> {
+	const cached = modelAssetCache.get(modelUrl);
+	if (cached) return Promise.resolve(cached);
+	const pending = modelAssetPromises.get(modelUrl);
+	if (pending) return pending;
+
+	const extension = modelPath.toLowerCase().split('.').pop();
+	let promise: Promise<LoadedModelAsset>;
+	if (extension === 'glb') {
+		promise = sharedGltfLoader.loadAsync(modelUrl).then(gltf => ({
+			scene: gltf.scene,
+			animations: gltf.animations,
+		}));
+	} else if (extension === 'fbx') {
+		promise = sharedFbxLoader.loadAsync(modelUrl).then(loaded => {
+			const fbx = loaded as THREE.Group & { animations?: THREE.AnimationClip[] };
+			return { scene: fbx, animations: fbx.animations || [] };
+		});
+	} else {
+		promise = Promise.reject(
+			new Error(`Model "${modelPath}" has unsupported format; only .glb and .fbx are supported.`)
+		);
+	}
+
+	const tracked: Promise<LoadedModelAsset> = promise.then(
+		asset => {
+			modelAssetCache.set(modelUrl, asset);
+			if (modelAssetPromises.get(modelUrl) === tracked) {
+				modelAssetPromises.delete(modelUrl);
+			}
+			return asset;
+		},
+		err => {
+			if (modelAssetPromises.get(modelUrl) === tracked) {
+				modelAssetPromises.delete(modelUrl);
+			}
+			throw err;
+		}
+	);
+
+	modelAssetPromises.set(modelUrl, tracked);
+	return tracked;
+}
+
+function findFirstObjectDef(sequence: any[], objectId: string): ObjectDefinition | undefined {
+	for (const seq of sequence) {
+		const found = seq.Objects?.find((obj: any) => obj.ID === objectId);
+		if (found) return found;
+	}
+	return undefined;
+}
+
+function findFirstModelDef(sequence: any[], modelId: string): ModelDefinition | undefined {
+	for (const seq of sequence) {
+		const found = seq.Models?.find((model: ModelDefinition) => model.ID === modelId);
+		if (found) return found;
+	}
+	return undefined;
+}
+
+function resetActorFromDefinition(actor: DynamicObject, objectId: string, objectDef: ObjectDefinition) {
+	const initial = objectDef.Initial || {};
+	const rot3d =
+		(initial as any).rotation3d ||
+		(initial as any).rot ||
+		(initial as any).baseRotation ||
+		(typeof initial.rotation === 'object' && initial.rotation !== null ? initial.rotation : undefined);
+	const degToRad = (deg?: number) =>
+		typeof deg === 'number' && !isNaN(deg) ? (deg * Math.PI) / 180 : 0;
+	const posY = initial.pos?.y || 0;
+
+	actor.id = objectId;
+	actor.name = objectId;
+	actor.frame = initial.frame || 'default';
+	actor.x = initial.pos?.x || 0;
+	actor.yOffset = posY;
+	actor.y = posY;
+	actor.z = initial.pos?.z || 0;
+	actor.scale = initial.scale || 1;
+	actor.scaleX = initial.scaleX || 1;
+	actor.scaleY = initial.scaleY || 1;
+	actor.rotation = typeof initial.rotation === 'number' ? initial.rotation : 0;
+	actor.rotation3d = {
+		x: degToRad(rot3d?.x),
+		y: degToRad(rot3d?.y),
+		z: degToRad(rot3d?.z),
+	};
+	actor.billboard = initial.billboard;
+	actor.alpha = initial.alpha !== undefined ? initial.alpha : 1;
+	actor.brightness = initial.brightness !== undefined ? initial.brightness : 1;
+	actor.overlay = initial.overlay;
+	actor.anchor = initial.anchor
+		? { x: initial.anchor.x ?? 0.5, y: initial.anchor.y ?? 0 }
+		: undefined;
+	actor.flip = initial.flip || false;
+	actor.noCull = (initial as any).noCull || false;
+	actor.blendMode = initial.BlendMode;
+	actor.maskFrame = initial.mask?.frame;
+	actor.maskDest = initial.mask?.dest ? { ...initial.mask.dest } : undefined;
+	actor.centerY = (initial as any).centerY || false;
+	actor.semp = true;
+	actor.removed = false;
+	actor.toRemove = false;
+	actor.lastFrame = undefined;
+	actor.lastFlip = undefined;
+}
+
+function writeActorAnchorPositions(geometry: THREE.BufferGeometry, actor: DynamicObject) {
+	const anchorX = actor.anchor ? actor.anchor.x : 0.5;
+	const anchorY = actor.anchor ? actor.anchor.y : (actor.centerY ? 0.5 : 0);
+	const posAttr = geometry.getAttribute('position') as THREE.BufferAttribute;
+	const positions = posAttr.array as Float32Array;
+	positions[0] = -anchorX; positions[1] = -anchorY;
+	positions[3] = 1 - anchorX; positions[4] = -anchorY;
+	positions[6] = 1 - anchorX; positions[7] = 1 - anchorY;
+	positions[9] = -anchorX; positions[10] = 1 - anchorY;
+	posAttr.needsUpdate = true;
+}
+
+function createSpriteActor(objectId: string, objectDef: ObjectDefinition, atlasTexture: THREE.Texture): DynamicObject {
+	const actor = new DynamicObject({ id: objectId });
+	resetActorFromDefinition(actor, objectId, objectDef);
+
+	const maskUniforms = {
+		useMask: { value: 0 },
+		source: { value: new THREE.Vector4() },
+		dest: { value: new THREE.Vector4() },
+	};
+	actor.maskUniforms = maskUniforms;
+
+	const material = new THREE.MeshBasicMaterial({
+		map: atlasTexture,
+		transparent: true,
+		depthWrite: false,
+		depthTest: false,
+		side: THREE.DoubleSide,
+	});
+	configureSpriteMaterial(material, maskUniforms);
+
+	const geometry = new THREE.BufferGeometry();
+	geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(12), 3));
+	geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(8), 2));
+	geometry.setAttribute('maskLocalUv', new THREE.BufferAttribute(new Float32Array([
+		0, 0,
+		1, 0,
+		1, 1,
+		0, 1,
+	]), 2));
+	geometry.setIndex([0, 1, 2, 0, 2, 3]);
+	writeActorAnchorPositions(geometry, actor);
+
+	const mesh = new THREE.Mesh(geometry, material);
+	mesh.frustumCulled = false;
+	actor.mesh = mesh;
+	actor.geometry = geometry;
+	actor.material = material;
+	return actor;
+}
+
+function createInitialModelState(modelId: string, modelDef: ModelDefinition): DynamicModel {
+	const initial = modelDef.Initial || ({} as NonNullable<ModelDefinition['Initial']>);
+	const initialPosition = initial.position || {};
+	const initialRotation = initial.rotation;
+	return {
+		id: modelId,
+		x: initialPosition.x || 0,
+		y: initialPosition.y || 0,
+		z: initialPosition.z || 0,
+		scale: initial.scale ?? 1,
+		alpha: initial.alpha ?? 1,
+		rotationX: (typeof initialRotation === 'object' ? initialRotation.x || 0 : 0) * Math.PI / 180,
+		rotationY: (typeof initialRotation === 'object' ? initialRotation.y || 0 : 0) * Math.PI / 180,
+		rotationZ: (typeof initialRotation === 'number'
+			? initialRotation
+			: typeof initialRotation === 'object' ? initialRotation.z || 0 : 0) * Math.PI / 180,
+		flip: initial.flip || false,
+		animationFrame: 0,
+	};
+}
+
+function collectNeededModelKeys(modelDefs: Map<string, ModelDefinition>): Set<string> {
+	const needed = new Set<string>();
+	for (const modelDef of modelDefs.values()) {
+		if (typeof modelDef.Initial?.name === 'string') needed.add(modelDef.Initial.name);
+		const propDefs = modelDef.Initial?.props ?? modelDef.props;
+		if (Array.isArray(propDefs)) {
+			for (const prop of propDefs) {
+				const key = prop?.model ?? prop?.name;
+				if (typeof key === 'string') needed.add(key);
+			}
+		}
+	}
+	return needed;
+}
+
+function computeModelBuildKey(modelDef: ModelDefinition, animationData: any, fps: number): string {
+	const modelMap = animationData.Models || {};
+	const assetPaths: Record<string, unknown> = {};
+	if (typeof modelDef.Initial?.name === 'string') {
+		assetPaths[modelDef.Initial.name] = modelMap[modelDef.Initial.name];
+	}
+	const propDefs = modelDef.Initial?.props ?? modelDef.props;
+	if (Array.isArray(propDefs)) {
+		for (const prop of propDefs) {
+			const key = prop?.model ?? prop?.name;
+			if (typeof key === 'string') assetPaths[key] = modelMap[key];
+		}
+	}
+	const initial = (modelDef.Initial ?? {}) as any;
+	// Only fields that change the cloned rig, attached props, materials or animation actions
+	// belong in buildKey. Transform/opacity fields (position, scale, alpha, flip, rotation) are
+	// applied every frame via modelStates/updateModel and never rebuild ModelEntry.
+	return JSON.stringify({
+		name: initial.name ?? null,
+		colorCorrection: initial.colorCorrection ?? null,
+		animations: initial.animations ?? null,
+		animationIndex: initial.animationIndex ?? null,
+		animationOffset: initial.animationOffset ?? null,
+		animationDuration: initial.animationDuration ?? null,
+		animationSpeed: initial.animationSpeed ?? null,
+		animationDelay: initial.animationDelay ?? null,
+		duration: initial.duration ?? null,
+		loop: initial.loop ?? null,
+		initialProps: initial.props ?? null,
+		props: modelDef.props ?? null,
+		assetPaths,
+		fps,
+	});
+}
+
+function getRequiredModelKeysForInstance(modelDef: ModelDefinition): string[] {
+	const keys: string[] = [];
+	if (typeof modelDef.Initial?.name === 'string') keys.push(modelDef.Initial.name);
+	const propDefs = modelDef.Initial?.props ?? modelDef.props;
+	if (Array.isArray(propDefs)) {
+		for (const prop of propDefs) {
+			const key = prop?.model ?? prop?.name;
+			if (typeof key === 'string') keys.push(key);
+		}
+	}
+	return keys;
+}
+
+function disposeModelEntry(scene: THREE.Scene, entry: ModelEntry) {
+	scene.remove(entry.group);
+	entry.animation?.mixer.stopAllAction();
+	entry.animation?.mixer.uncacheRoot(entry.group);
+	for (const { material } of entry.materials) {
+		material.dispose();
+	}
+}
+
+function createModelEntry(
+	modelId: string,
+	modelDef: ModelDefinition,
+	loadedModels: Map<string, LoadedModelAsset>,
+	fps: number,
+	buildKey: string
+): ModelEntry {
+	if (!modelDef?.Initial?.name) {
+		throw new Error(`Model instance "${modelId}" must define Initial.name.`);
+	}
+	const sourceModel = loadedModels.get(modelDef.Initial.name);
+	if (!sourceModel) {
+		throw new Error(`Model instance "${modelId}" references unknown model "${modelDef.Initial.name}".`);
+	}
+
+	const modelMeshes: THREE.Mesh[] = [];
+	const modelMaterials: ModelMaterialEntry[] = [];
+	const group = new THREE.Group();
+	const mixer = new THREE.AnimationMixer(group);
+
+	try {
+		const modelScene = cloneSkeleton(sourceModel.scene);
+		const colorCorrection = modelDef.Initial.colorCorrection;
+		collectModelMeshesAndMaterials(modelScene, colorCorrection, modelMeshes, modelMaterials);
+		attachModelProps(
+			modelId,
+			modelDef,
+			modelScene,
+			loadedModels,
+			colorCorrection,
+			modelMeshes,
+			modelMaterials
+		);
+		group.add(modelScene);
+
+		let animation: ModelAnimationState | undefined;
+
+		// --- New: animations[] array path ---
+		if (modelDef.Initial.animations !== undefined) {
+			if (!Array.isArray(modelDef.Initial.animations) || modelDef.Initial.animations.length === 0) {
+				throw new Error(`Model instance "${modelId}" animations must be a non-empty array.`);
+			}
+			// Reject mixing animations[] with legacy flat fields
+			if (
+				modelDef.Initial.animationIndex !== undefined ||
+				modelDef.Initial.animationOffset !== undefined ||
+				modelDef.Initial.animationDuration !== undefined ||
+				modelDef.Initial.animationSpeed !== undefined ||
+				modelDef.Initial.loop !== undefined
+			) {
+				throw new Error(`Model instance "${modelId}" cannot combine animations[] with legacy animationIndex/loop fields.`);
+			}
+
+			const animationDelay = modelDef.Initial.animationDelay ?? 0;
+			if (!Number.isFinite(animationDelay) || animationDelay < 0) {
+				throw new Error(`Model instance "${modelId}" animationDelay must be a non-negative number.`);
+			}
+
+			const segments: ModelAnimationSegmentState[] = [];
+			let totalDelayFrames = 0;
+
+			for (let si = 0; si < modelDef.Initial.animations.length; si++) {
+				const seg = modelDef.Initial.animations[si];
+				const segLabel = `Model instance "${modelId}" animations[${si}]`;
+
+				if (!Number.isInteger(seg.index) || seg.index < 0 || seg.index >= sourceModel.animations.length) {
+					throw new Error(
+						`${segLabel} has invalid index ${seg.index}; ` +
+						`model "${modelDef.Initial.name}" has ${sourceModel.animations.length} animation(s).`
+					);
+				}
+				const clip = sourceModel.animations[seg.index];
+				const offset = seg.offset ?? 0;
+				const duration = seg.duration ?? (1 - offset);
+				const speed = seg.speed ?? 1;
+
+				if (!Number.isFinite(offset) || offset < 0 || offset >= 1) {
+					throw new Error(`${segLabel} offset must be in [0, 1).`);
+				}
+				if (!Number.isFinite(duration) || duration <= 0 || offset + duration > 1 + 1e-9) {
+					throw new Error(`${segLabel} duration must be positive and fit within [offset, 1].`);
+				}
+				if (!Number.isFinite(speed) || speed <= 0) {
+					throw new Error(`${segLabel} speed must be a positive number.`);
+				}
+				if (seg.transition !== undefined && seg.transition !== 0) {
+					throw new Error(`${segLabel} transition must be 0 (hard cut); blending is not yet supported.`);
+				}
+
+				const loopCount = parseModelLoopCount(seg.loop, `${segLabel}`);
+				const durationFrames = clip.duration * fps * duration / speed;
+
+				if (!Number.isFinite(durationFrames) || durationFrames <= 0) {
+					throw new Error(`${segLabel} computed durationFrames is not positive.`);
+				}
+
+				// First segment: delay is in units of that segment's duration
+				if (si === 0) {
+					totalDelayFrames = animationDelay * durationFrames;
+					if (!Number.isFinite(totalDelayFrames)) {
+						throw new Error(`Model instance "${modelId}" animationDelay is too large.`);
+					}
+				}
+
+				const action = mixer.clipAction(clip);
+				action.setLoop(THREE.LoopOnce, 1);
+				action.clampWhenFinished = true;
+				action.play();
+
+				segments.push({
+					clip,
+					action,
+					durationFrames,
+					loopCount,
+					segment: { offset, duration, speed },
+				});
+			}
+
+			animation = { mixer, segments, delayFrames: totalDelayFrames };
+
+		// --- Legacy: flat animationIndex path ---
+		} else {
+			const animationIndex = modelDef.Initial.animationIndex;
+			if (animationIndex !== undefined) {
+				if (!Number.isInteger(animationIndex) || animationIndex < 0 || animationIndex >= sourceModel.animations.length) {
+					throw new Error(
+						`Model instance "${modelId}" has invalid animationIndex ${animationIndex}; ` +
+						`model "${modelDef.Initial.name}" has ${sourceModel.animations.length} animation(s).`
+					);
+				}
+				const clip = sourceModel.animations[animationIndex];
+				const initial = modelDef.Initial;
+				const hasSegmentSettings =
+					initial.animationOffset !== undefined ||
+					initial.animationDuration !== undefined ||
+					initial.animationSpeed !== undefined;
+				const animationDelay = initial.animationDelay ?? 0;
+				if (!Number.isFinite(animationDelay) || animationDelay < 0) {
+					throw new Error(`Model instance "${modelId}" animationDelay must be a non-negative number of animation durations.`);
+				}
+				let durationFrames = initial.duration ?? clip.duration * fps;
+				let segment: { offset: number; duration: number; speed: number } | undefined;
+				if (hasSegmentSettings) {
+					if (initial.duration !== undefined) {
+						throw new Error(
+							`Model instance "${modelId}" cannot combine legacy duration with normalized animation settings.`
+						);
+					}
+					const offset = initial.animationOffset ?? 0;
+					const duration = initial.animationDuration ?? (1 - offset);
+					const speed = initial.animationSpeed ?? 1;
+					if (!Number.isFinite(offset) || offset < 0 || offset >= 1) {
+						throw new Error(`Model instance "${modelId}" animationOffset must be in [0, 1).`);
+					}
+					if (!Number.isFinite(duration) || duration <= 0 || offset + duration > 1 + 1e-9) {
+						throw new Error(
+							`Model instance "${modelId}" animationDuration must be positive and fit between animationOffset and 1.`
+						);
+					}
+					if (!Number.isFinite(speed) || speed <= 0) {
+						throw new Error(`Model instance "${modelId}" animationSpeed must be a positive number.`);
+					}
+					segment = { offset, duration, speed };
+					durationFrames = clip.duration * fps * duration / speed;
+				}
+				if (!Number.isFinite(durationFrames) || durationFrames <= 0) {
+					throw new Error(`Model instance "${modelId}" animation duration must be positive.`);
+				}
+				const delayFrames = animationDelay * durationFrames;
+				if (!Number.isFinite(delayFrames)) {
+					throw new Error(`Model instance "${modelId}" animationDelay is too large.`);
+				}
+				const loopCount = parseModelLoopCount(modelDef.Initial.loop, modelId);
+				const action = mixer.clipAction(clip);
+				action.setLoop(THREE.LoopOnce, 1);
+				action.clampWhenFinished = true;
+				action.play();
+				animation = {
+					mixer,
+					segments: [{ clip, action, durationFrames, loopCount, segment }],
+					delayFrames,
+				};
+			} else if (
+				modelDef.Initial.duration !== undefined ||
+				modelDef.Initial.animationOffset !== undefined ||
+				modelDef.Initial.animationDuration !== undefined ||
+				modelDef.Initial.animationSpeed !== undefined ||
+				modelDef.Initial.animationDelay !== undefined ||
+				modelDef.Initial.loop !== undefined
+			) {
+				throw new Error(`Model instance "${modelId}" must set animationIndex (or animations[]) to use animation playback settings.`);
+			}
+		}
+
+		return { group, meshes: modelMeshes, materials: modelMaterials, animation, buildKey };
+	} catch (err) {
+		mixer.stopAllAction();
+		mixer.uncacheRoot(group);
+		for (const { material } of modelMaterials) {
+			material.dispose();
+		}
+		throw err;
+	}
+}
+
+function collectSceneDefs(nextData: any) {
+	const sequence: any[] = Array.isArray(nextData.Sequence) ? nextData.Sequence : [];
+	const startSeqIdx =
+		nextData.HidePrevious && nextData.StartSequence
+			? sequence.findIndex((x: any) => nextData.StartSequence === x.EventID)
+			: 0;
+	const endSeqIdx = nextData.EndSequence
+		? sequence.findIndex((x: any) => nextData.EndSequence === x.EventID)
+		: sequence.length - 1;
+	const activeSequence = sequence.slice(startSeqIdx, endSeqIdx + 1);
+
+	const allObjects = new Set<string>();
+	const allModelIds = new Set<string>();
+	activeSequence.forEach((seq: any) => {
+		seq.Objects?.forEach((obj: any) => allObjects.add(obj.ID));
+		seq.Models?.forEach((model: any) => allModelIds.add(model.ID));
+	});
+
+	const objectDefs = new Map<string, ObjectDefinition>();
+	for (const objectId of allObjects) {
+		const objectDef = findFirstObjectDef(sequence, objectId);
+		if (objectDef) objectDefs.set(objectId, objectDef);
+	}
+	const modelDefs = new Map<string, ModelDefinition>();
+	for (const modelId of allModelIds) {
+		const modelDef = findFirstModelDef(sequence, modelId);
+		if (modelDef) modelDefs.set(modelId, modelDef);
+	}
+	return { objectDefs, modelDefs, neededModelKeys: collectNeededModelKeys(modelDefs) };
+}
+
+interface RaceSceneContext {
+	renderer: THREE.WebGLRenderer;
+	scene: THREE.Scene;
+	camera: THREE.PerspectiveCamera;
+	world: SimpleWorld;
+	cameraSubject: DynamicObject;
+	actors: DynamicObject[];
+	actorMap: Map<string, DynamicObject>;
+	animationState: AnimationState | null;
+	atlasTexture: THREE.Texture;
+	atlasMetaData: AtlasMetaData;
+	imgWidth: number;
+	imgHeight: number;
+	models: Map<string, ModelEntry>;
+	modelStates: Map<string, DynamicModel>;
+	terrain: TerrainBuildResult | null;
+	terrainPosition: { x: number; y: number; z: number } | null;
+	fogKey: string;
+}
+
+/** Applies processed animation data to the persistent Three.js scene graph synchronously. */
+function applySceneGraphUpdates(
+	target: RaceSceneContext,
+	nextData: any,
+	camSprite: string,
+	objectDefs: Map<string, ObjectDefinition>,
+	modelDefs: Map<string, ModelDefinition>,
+	neededModelKeys: Set<string>,
+	fps: number
+) {
+	const { scene } = target;
+	const modelMap = nextData.Models || {};
+
+	// Gather already-loaded model assets from cache keyed by their Models map key.
+	const loadedModels = new Map<string, LoadedModelAsset>();
+	for (const key of neededModelKeys) {
+		const modelPath = modelMap[key];
+		const modelUrl = getModelAssetUrl(modelPath);
+		const asset = modelUrl ? modelAssetCache.get(modelUrl) : undefined;
+		if (asset) loadedModels.set(key, asset);
+	}
+
+	// Fog: Three toggles USE_FOG automatically when scene.fog changes between null and FogExp2
+	// because material.fog is true by default and materials carry USE_FOG in customProgramCacheKey-safe
+	// parameters. When only density/color change (same program cache key), mark materials so
+	// refreshMaterial uploads the new fog uniforms even for a single-material scene.
+	const fogEnabled = typeof nextData.FogFactor === 'number' && nextData.FogFactor > 0;
+	const fogKey = JSON.stringify([nextData.FogFactor ?? null, nextData.FogColor ?? null]);
+	if (fogEnabled) {
+		const density = Math.sqrt(nextData.FogFactor) / FOG_REFERENCE_DISTANCE;
+		const fogColor = new THREE.Color();
+		if (typeof nextData.FogColor === 'number') {
+			fogColor.setHex(nextData.FogColor, THREE.LinearSRGBColorSpace);
+		} else {
+			fogColor.setStyle(nextData.FogColor ?? '#ffffff', THREE.LinearSRGBColorSpace);
+		}
+		if (scene.fog instanceof THREE.FogExp2) {
+			scene.fog.color.copy(fogColor);
+			scene.fog.density = density;
+		} else {
+			scene.fog = new THREE.FogExp2(fogColor, density);
+		}
+	} else {
+		scene.fog = null;
+	}
+	if (fogKey !== target.fogKey) {
+		target.fogKey = fogKey;
+		for (const actor of target.actorMap.values()) {
+			if (actor.material) actor.material.needsUpdate = true;
+		}
+		for (const model of target.models.values()) {
+			for (const { material } of model.materials) material.needsUpdate = true;
+		}
+	}
+
+	// Actors: remove deleted IDs, reset surviving ones to Initial defaults, create new ones.
+	for (const [objectId, actor] of Array.from(target.actorMap.entries())) {
+		if (!objectDefs.has(objectId)) {
+			if (actor.mesh) scene.remove(actor.mesh);
+			actor.geometry?.dispose();
+			actor.material?.dispose();
+			target.actorMap.delete(objectId);
+			if (raceSceneObjectRegistry.get(objectId) === actor) {
+				raceSceneObjectRegistry.delete(objectId);
+			}
+		}
+	}
+	const nextActors: DynamicObject[] = [];
+	for (const [objectId, objectDef] of objectDefs) {
+		let actor = target.actorMap.get(objectId);
+		if (actor) {
+			resetActorFromDefinition(actor, objectId, objectDef);
+			if (actor.geometry) writeActorAnchorPositions(actor.geometry, actor);
+		} else {
+			actor = createSpriteActor(objectId, objectDef, target.atlasTexture);
+			scene.add(actor.mesh!);
+			target.actorMap.set(objectId, actor);
+		}
+		raceSceneObjectRegistry.set(objectId, actor);
+		nextActors.push(actor);
+	}
+	target.actors.length = 0;
+	for (const actor of nextActors) target.actors.push(actor);
+
+	// Models: remove deleted IDs, reuse entries whose build inputs are unchanged, rebuild changed ones.
+	for (const modelId of Array.from(target.models.keys())) {
+		if (!modelDefs.has(modelId)) {
+			const entry = target.models.get(modelId)!;
+			disposeModelEntry(scene, entry);
+			target.models.delete(modelId);
+			target.modelStates.delete(modelId);
+		}
+	}
+	const nextModelStates = new Map<string, DynamicModel>();
+	for (const [modelId, modelDef] of modelDefs) {
+		const existing = target.models.get(modelId);
+		const buildKey = computeModelBuildKey(modelDef, nextData, fps);
+		if (existing && existing.buildKey === buildKey) {
+			nextModelStates.set(modelId, createInitialModelState(modelId, modelDef));
+			continue;
+		}
+		// If referenced GLB/FBX assets are still being fetched, keep the current instance visible
+		// and retry once loads complete (runDataUpdate schedules an apply after loading).
+		const requiredKeys = getRequiredModelKeysForInstance(modelDef);
+		const allAssetsReady = requiredKeys.every(key => loadedModels.has(key));
+		if (!allAssetsReady) {
+			if (existing) {
+				nextModelStates.set(modelId, createInitialModelState(modelId, modelDef));
+			}
+			continue;
+		}
+		try {
+			const entry = createModelEntry(modelId, modelDef, loadedModels, fps, buildKey);
+			scene.add(entry.group);
+			target.models.set(modelId, entry);
+			if (existing) disposeModelEntry(scene, existing);
+			nextModelStates.set(modelId, createInitialModelState(modelId, modelDef));
+		} catch (err) {
+			// Keep the previous last-good model instance on rebuild errors (never crash the Player).
+			console.error(`Failed to build model instance "${modelId}":`, err);
+			if (existing) {
+				nextModelStates.set(modelId, createInitialModelState(modelId, modelDef));
+			}
+		}
+	}
+	for (const modelId of Array.from(target.modelStates.keys())) {
+		if (!nextModelStates.has(modelId)) target.modelStates.delete(modelId);
+	}
+	for (const [modelId, state] of nextModelStates) {
+		target.modelStates.set(modelId, state);
+	}
+
+	// Reset camera & world base values before applying keyframed state via AnimationState.
+	const cs = target.cameraSubject;
+	cs.frame = camSprite;
+	cs.x = 0;
+	cs.yOffset = 0;
+	cs.y = 0;
+	cs.z = 1000;
+	cs.scale = 1;
+	cs.rotation = 0;
+	cs.semp = true;
+	cs.alpha = 0;
+
+	target.world.fov = nextData.FOV || 120;
+	target.world.ORIGIN_Y = nextData.ORIGIN_Y || 0.6;
+
+	const animationState = new AnimationState(JSON.parse(JSON.stringify(nextData)));
+	animationState.setActors(target.actorMap);
+	animationState.setModels(target.modelStates);
+	animationState.setCameraSubject(cs);
+	animationState.setWorld(target.world as any);
+	target.animationState = animationState;
+}
+
 export const RaceScene: React.FC<{
 	data?: Object;
 	cameraSubjectSprite?: string;
@@ -623,641 +1301,28 @@ export const RaceScene: React.FC<{
 	);
 
 	const [isReady, setIsReady] = useState(false);
-	// Bumped after (re)initialising the scene to force a repaint even when nothing
-	// else drives renders (e.g. the timeline is paused).
+	// Bumped after async asset loads complete to guarantee a repaint even when paused.
 	const [, forceRepaint] = useState(0);
 	const [initializationError, setInitializationError] = useState<Error | null>(null);
 	const [handle] = useState(() => delayRender('Loading Three.js race scene...'));
 
-	const threeRef = useRef<{
-		renderer: THREE.WebGLRenderer;
-		scene: THREE.Scene;
-		camera: THREE.PerspectiveCamera;
-		world: SimpleWorld;
-		cameraSubject: DynamicObject;
-		actors: DynamicObject[];
-		animationState: AnimationState;
-		atlasTexture: THREE.Texture;
-		atlasMetaData: AtlasMetaData;
-		imgWidth: number;
-		imgHeight: number;
-		models: Map<string, ModelEntry>;
-		modelStates: Map<string, DynamicModel>;
-		terrain: Awaited<ReturnType<typeof buildTerrain>> | null;
-		terrainPosition: { x: number; y: number; z: number } | null;
-	} | null>(null);
+	const threeRef = useRef<RaceSceneContext | null>(null);
+	const isMountedRef = useRef(false);
+	const isReadyRef = useRef(false);
+	const atlasReadyRef = useRef(false);
+	const terrainRequestIdRef = useRef(0);
+	const appliedTerrainKeyRef = useRef<string | null>(null);
+	const fpsRef = useRef(fps);
+	const renderFrameRef = useRef<() => void>(() => {});
+	const runDataUpdateRef = useRef<(nextData: any, camSprite: string) => Promise<void> | void>(() => {});
 
-	// Phase 1: Initialize Three.js once on mount
-	useEffect(() => {
-		setInitializationError(null);
-		let isMounted = true;
-		let hasContinued = false;
-		const safeContinueRender = () => {
-			if (!hasContinued) {
-				hasContinued = true;
-				continueRender(handle);
-			}
-		};
+	fpsRef.current = fps;
+	const latestRef = useRef({ animationData, cameraSubjectSprite, frame, width, height });
+	latestRef.current = { animationData, cameraSubjectSprite, frame, width, height };
 
-		const container = containerRef.current;
-		if (!container) {
-			safeContinueRender();
-			return;
-		}
-
-		// Reuse the existing canvas when updating. Replacing the canvas element is
-		// briefly observable as a blank frame, even after the new scene is ready.
-		const existingCanvas = threeRef.current?.renderer.domElement;
-		const canvas =
-			existingCanvas && container.contains(existingCanvas)
-				? existingCanvas
-				: document.createElement('canvas');
-		canvas.width = width;
-		canvas.height = height;
-		canvas.style.width = '100%';
-		canvas.style.height = '100%';
-		canvas.style.position = 'absolute';
-		canvas.style.top = '0';
-		canvas.style.left = '0';
-		if (!canvas.parentElement) {
-			container.appendChild(canvas);
-		}
-
-		(async () => {
-			try {
-				const assets = await loadAtlasAssets();
-				if (!isMounted) {
-					safeContinueRender();
-					return;
-				}
-
-				const { image, metaData: atlasMetaData, imgWidth, imgHeight } = assets;
-				const modelLoader = new GLTFLoader();
-				const fbxLoader = new FBXLoader();
-				const modelEntries = Object.entries(animationData.Models || {});
-				const loadedModels = new Map<string, { scene: THREE.Group; animations: THREE.AnimationClip[] }>();
-				await Promise.all(modelEntries.map(async ([modelId, modelPath]) => {
-					if (typeof modelPath !== 'string') {
-						throw new Error(`Model "${modelId}" must reference a .glb or .fbx asset.`);
-					}
-					const modelUrl = staticFile(modelPath);
-					const extension = modelPath.toLowerCase().split('.').pop();
-					if (extension === 'glb') {
-						const gltf = await modelLoader.loadAsync(modelUrl);
-						loadedModels.set(modelId, { scene: gltf.scene, animations: gltf.animations });
-					} else if (extension === 'fbx') {
-						const fbx = await fbxLoader.loadAsync(modelUrl) as THREE.Group & {
-							animations: THREE.AnimationClip[];
-						};
-						loadedModels.set(modelId, { scene: fbx, animations: fbx.animations });
-					} else {
-						throw new Error(`Model "${modelId}" has unsupported format; only .glb and .fbx are supported.`);
-					}
-				}));
-				if (!isMounted) {
-					safeContinueRender();
-					return;
-				}
-
-				const atlasTexture = new THREE.Texture(image);
-				atlasTexture.colorSpace = THREE.LinearSRGBColorSpace;
-				atlasTexture.flipY = false;
-				// The atlas RGB is already premultiplied; do not premultiply it again on upload.
-				atlasTexture.premultiplyAlpha = false;
-				atlasTexture.generateMipmaps = false;
-				atlasTexture.minFilter = THREE.LinearFilter;
-				atlasTexture.magFilter = THREE.LinearFilter;
-				atlasTexture.needsUpdate = true;
-
-				const renderer = new THREE.WebGLRenderer({
-					canvas,
-					alpha: true,
-					premultipliedAlpha: true,
-					antialias: true,
-					powerPreference: 'high-performance',
-				});
-				renderer.setSize(width, height, false);
-				renderer.setPixelRatio(1);
-				renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-				renderer.toneMapping = THREE.NoToneMapping;
-
-				const scene = new THREE.Scene();
-				scene.add(new THREE.AmbientLight(0xffffff, 1.5));
-				const keyLight = new THREE.DirectionalLight(0xffffff, 2);
-				keyLight.position.set(-1, 2, 3);
-				scene.add(keyLight);
-				const fogEnabled = typeof animationData.FogFactor === 'number' && animationData.FogFactor > 0;
-				if (fogEnabled) {
-					const density = Math.sqrt(animationData.FogFactor) / FOG_REFERENCE_DISTANCE;
-					// The scene renders with outputColorSpace = LinearSRGBColorSpace and no tone
-					// mapping, so treat the configured hex as raw linear values (no sRGB -> linear
-					// conversion) to make the fog match the picked color exactly.
-					const fogColor = new THREE.Color();
-					if (typeof animationData.FogColor === 'number') {
-						fogColor.setHex(animationData.FogColor, THREE.LinearSRGBColorSpace);
-					} else {
-						fogColor.setStyle(animationData.FogColor ?? '#ffffff', THREE.LinearSRGBColorSpace);
-					}
-					scene.fog = new THREE.FogExp2(fogColor, density);
-				}
-
-				const initialFov = animationData.FOV || 120;
-				const initialOriginY = animationData.ORIGIN_Y || 0.6;
-				const camera = new THREE.PerspectiveCamera(initialFov, width / height, 1, 200000);
-				camera.up.set(0, 1, 0);
-
-				const cameraSubject = new DynamicObject({
-					name: 'cameraSubject',
-					frame: cameraSubjectSprite,
-					x: 0,
-					yOffset: 0,
-					y: 0,
-					z: 1000,
-					scale: 1,
-					rotation: 0,
-					semp: true,
-					alpha: 0,
-				});
-
-				const world = new SimpleWorld(initialFov, initialOriginY, cameraSubject);
-				const animationState = new AnimationState(JSON.parse(JSON.stringify(animationData)));
-
-				const actors: DynamicObject[] = [];
-				const actorMap = new Map<string, DynamicObject>();
-				const models = new Map<string, ModelEntry>();
-				const modelStates = new Map<string, DynamicModel>();
-				raceSceneObjectRegistry.clear();
-				const cameraOrientation = animationData.cameraOrientation;
-				const cameraBillboardQuaternion = new THREE.Quaternion().setFromEuler(
-					new THREE.Euler(
-						((cameraOrientation?.x ?? 0) * Math.PI) / 180,
-						((cameraOrientation?.y ?? 0) * Math.PI) / 180,
-						((cameraOrientation?.z ?? 0) * Math.PI) / 180,
-						'YXZ'
-					)
-				);
-
-				// Collect unique objects
-				const allObjects = new Set<string>();
-				const startSeqIdx =
-					animationData.HidePrevious && animationData.StartSequence
-						? animationData.Sequence.findIndex((x: any) => animationData.StartSequence === x.EventID)
-						: 0;
-				const endSeqIdx = animationData.EndSequence
-					? animationData.Sequence.findIndex((x: any) => animationData.EndSequence === x.EventID)
-					: animationData.Sequence.length - 1;
-
-				animationData.Sequence.slice(startSeqIdx, endSeqIdx + 1).forEach((seq: any) => {
-					seq.Objects?.forEach((obj: any) => allObjects.add(obj.ID));
-				});
-
-				const allModelIds = new Set<string>();
-				animationData.Sequence.slice(startSeqIdx, endSeqIdx + 1).forEach((seq: any) => {
-					seq.Models?.forEach((model: any) => allModelIds.add(model.ID));
-				});
-
-				for (const objectId of allObjects) {
-					let objectDef: ObjectDefinition | undefined;
-					for (const seq of animationData.Sequence) {
-						objectDef = seq.Objects?.find((obj: any) => obj.ID === objectId);
-						if (objectDef) break;
-					}
-					if (!objectDef) continue;
-
-					const initial = objectDef.Initial || {};
-					const frameName = initial.frame || 'default';
-					const rot3d =
-						(initial as any).rotation3d ||
-						(initial as any).rot ||
-						(initial as any).baseRotation ||
-						(typeof initial.rotation === 'object' && initial.rotation !== null ? initial.rotation : undefined);
-
-					const actor = new DynamicObject({
-						id: objectId,
-						name: objectId,
-						frame: frameName,
-						x: initial.pos?.x || 0,
-						yOffset: initial.pos?.y || 0,
-						y: initial.pos?.y || 0,
-						z: initial.pos?.z || 0,
-						scale: initial.scale || 1,
-						scaleX: initial.scaleX || 1,
-						scaleY: initial.scaleY || 1,
-						rotation: typeof initial.rotation === 'number' ? initial.rotation : 0,
-						rotation3d: rot3d,
-						billboard: initial.billboard,
-						alpha: initial.alpha !== undefined ? initial.alpha : 1,
-						brightness: initial.brightness !== undefined ? initial.brightness : 1,
-						overlay: initial.overlay,
-						anchor: initial.anchor,
-						flip: initial.flip || false,
-						noCull: initial.noCull,
-						blendMode: initial.BlendMode,
-						maskFrame: initial.mask?.frame,
-						maskDest: initial.mask?.dest,
-						centerY: initial.centerY || false,
-						semp: true,
-					});
-
-					const maskUniforms = {
-						useMask: { value: 0 },
-						source: { value: new THREE.Vector4() },
-						dest: { value: new THREE.Vector4() },
-					};
-					actor.maskUniforms = maskUniforms;
-					const material = new THREE.MeshBasicMaterial({
-						map: atlasTexture,
-						transparent: true,
-						depthWrite: false,
-						depthTest: false,
-						side: THREE.DoubleSide,
-					});
-					configureSpriteMaterial(material, maskUniforms, fogEnabled);
-
-					const anchorX = actor.anchor ? actor.anchor.x : 0.5;
-					const anchorY = actor.anchor ? actor.anchor.y : (actor.centerY ? 0.5 : 0);
-
-					// Static unit quad vertices based on fixed anchor points
-					const positions = new Float32Array([
-						-anchorX, -anchorY, 0,
-						1 - anchorX, -anchorY, 0,
-						1 - anchorX, 1 - anchorY, 0,
-						-anchorX, 1 - anchorY, 0,
-					]);
-					const uvs = new Float32Array(8);
-					const maskLocalUvs = new Float32Array([
-						0, 0,
-						1, 0,
-						1, 1,
-						0, 1,
-					]);
-					const indices = [0, 1, 2, 0, 2, 3];
-
-					const geometry = new THREE.BufferGeometry();
-					geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-					geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-					geometry.setAttribute('maskLocalUv', new THREE.BufferAttribute(maskLocalUvs, 2));
-					geometry.setIndex(indices);
-
-					// Pre-populate UV coordinates for initial frame
-					const frameData = atlasMetaData[frameName];
-					if (frameData) {
-						setAtlasFrameUvs(uvs, frameData, imgWidth, imgHeight, actor.flip);
-
-						actor.lastFrame = frameName;
-						actor.lastFlip = actor.flip;
-					}
-
-					const mesh = new THREE.Mesh(geometry, material);
-					mesh.frustumCulled = false;
-					const initRotZDeg = typeof actor.rotation === 'number' && !isNaN(actor.rotation) ? actor.rotation : 0;
-					const initRotZRad = (initRotZDeg * Math.PI) / 180;
-					const localQuaternion = new THREE.Quaternion().setFromEuler(new THREE.Euler(
-						actor.rotation3d.x || 0,
-						actor.rotation3d.y || 0,
-						(actor.rotation3d.z || 0) - initRotZRad,
-						'YXZ'
-					));
-					const billboard = actor.billboard ?? animationData.Billboard ?? false;
-					if (billboard) {
-						const localRoll = new THREE.Quaternion().setFromEuler(new THREE.Euler(
-							0,
-							0,
-							(actor.rotation3d.z || 0) - initRotZRad,
-							'YXZ'
-						));
-						mesh.quaternion.copy(cameraBillboardQuaternion).multiply(localRoll);
-					} else {
-						mesh.quaternion.copy(localQuaternion);
-					}
-					scene.add(mesh);
-
-					actor.mesh = mesh;
-					actor.geometry = geometry;
-					actor.material = material;
-
-					actors.push(actor);
-					actorMap.set(objectId, actor);
-					raceSceneObjectRegistry.set(objectId, actor);
-				}
-
-				for (const modelId of allModelIds) {
-					let modelDef: ModelDefinition | undefined;
-					for (const seq of animationData.Sequence) {
-						modelDef = seq.Models?.find((model: ModelDefinition) => model.ID === modelId);
-						if (modelDef) break;
-					}
-					if (!modelDef?.Initial?.name) {
-						throw new Error(`Model instance "${modelId}" must define Initial.name.`);
-					}
-					const sourceModel = loadedModels.get(modelDef.Initial.name);
-					if (!sourceModel) {
-						throw new Error(`Model instance "${modelId}" references unknown model "${modelDef.Initial.name}".`);
-					}
-
-					const modelScene = cloneSkeleton(sourceModel.scene);
-					const modelMeshes: THREE.Mesh[] = [];
-					const modelMaterials: ModelMaterialEntry[] = [];
-					const colorCorrection = modelDef.Initial.colorCorrection;
-					collectModelMeshesAndMaterials(modelScene, colorCorrection, modelMeshes, modelMaterials);
-					attachModelProps(
-						modelId,
-						modelDef,
-						modelScene,
-						loadedModels,
-						colorCorrection,
-						modelMeshes,
-						modelMaterials
-					);
-
-					const group = new THREE.Group();
-					group.add(modelScene);
-					scene.add(group);
-					let animation: ModelAnimationState | undefined;
-					const mixer = new THREE.AnimationMixer(group);
-
-					// --- New: animations[] array path ---
-					if (modelDef.Initial.animations !== undefined) {
-						if (!Array.isArray(modelDef.Initial.animations) || modelDef.Initial.animations.length === 0) {
-							throw new Error(`Model instance "${modelId}" animations must be a non-empty array.`);
-						}
-						// Reject mixing animations[] with legacy flat fields
-						if (
-							modelDef.Initial.animationIndex !== undefined ||
-							modelDef.Initial.animationOffset !== undefined ||
-							modelDef.Initial.animationDuration !== undefined ||
-							modelDef.Initial.animationSpeed !== undefined ||
-							modelDef.Initial.loop !== undefined
-						) {
-							throw new Error(`Model instance "${modelId}" cannot combine animations[] with legacy animationIndex/loop fields.`);
-						}
-
-						const animationDelay = modelDef.Initial.animationDelay ?? 0;
-						if (!Number.isFinite(animationDelay) || animationDelay < 0) {
-							throw new Error(`Model instance "${modelId}" animationDelay must be a non-negative number.`);
-						}
-
-						const segments: ModelAnimationSegmentState[] = [];
-						let totalDelayFrames = 0;
-
-						for (let si = 0; si < modelDef.Initial.animations.length; si++) {
-							const seg = modelDef.Initial.animations[si];
-							const segLabel = `Model instance "${modelId}" animations[${si}]`;
-
-							if (!Number.isInteger(seg.index) || seg.index < 0 || seg.index >= sourceModel.animations.length) {
-								throw new Error(
-									`${segLabel} has invalid index ${seg.index}; ` +
-									`model "${modelDef.Initial.name}" has ${sourceModel.animations.length} animation(s).`
-								);
-							}
-							const clip = sourceModel.animations[seg.index];
-							const offset = seg.offset ?? 0;
-							const duration = seg.duration ?? (1 - offset);
-							const speed = seg.speed ?? 1;
-
-							if (!Number.isFinite(offset) || offset < 0 || offset >= 1) {
-								throw new Error(`${segLabel} offset must be in [0, 1).`);
-							}
-							if (!Number.isFinite(duration) || duration <= 0 || offset + duration > 1 + 1e-9) {
-								throw new Error(`${segLabel} duration must be positive and fit within [offset, 1].`);
-							}
-							if (!Number.isFinite(speed) || speed <= 0) {
-								throw new Error(`${segLabel} speed must be a positive number.`);
-							}
-							if (seg.transition !== undefined && seg.transition !== 0) {
-								throw new Error(`${segLabel} transition must be 0 (hard cut); blending is not yet supported.`);
-							}
-
-							const loopCount = parseModelLoopCount(seg.loop, `${segLabel}`);
-							const durationFrames = clip.duration * fps * duration / speed;
-
-							if (!Number.isFinite(durationFrames) || durationFrames <= 0) {
-								throw new Error(`${segLabel} computed durationFrames is not positive.`);
-							}
-
-							// First segment: delay is in units of that segment's duration
-							if (si === 0) {
-								totalDelayFrames = animationDelay * durationFrames;
-								if (!Number.isFinite(totalDelayFrames)) {
-									throw new Error(`Model instance "${modelId}" animationDelay is too large.`);
-								}
-							}
-
-							const action = mixer.clipAction(clip);
-							action.setLoop(THREE.LoopOnce, 1);
-							action.clampWhenFinished = true;
-							action.play();
-
-							segments.push({
-								clip,
-								action,
-								durationFrames,
-								loopCount,
-								segment: { offset, duration, speed },
-							});
-						}
-
-						animation = { mixer, segments, delayFrames: totalDelayFrames };
-
-					// --- Legacy: flat animationIndex path ---
-					} else {
-						const animationIndex = modelDef.Initial.animationIndex;
-						if (animationIndex !== undefined) {
-							if (!Number.isInteger(animationIndex) || animationIndex < 0 || animationIndex >= sourceModel.animations.length) {
-								throw new Error(
-									`Model instance "${modelId}" has invalid animationIndex ${animationIndex}; ` +
-									`model "${modelDef.Initial.name}" has ${sourceModel.animations.length} animation(s).`
-								);
-							}
-							const clip = sourceModel.animations[animationIndex];
-							const initial = modelDef.Initial;
-							const hasSegmentSettings =
-								initial.animationOffset !== undefined ||
-								initial.animationDuration !== undefined ||
-								initial.animationSpeed !== undefined;
-							const animationDelay = initial.animationDelay ?? 0;
-							if (!Number.isFinite(animationDelay) || animationDelay < 0) {
-								throw new Error(`Model instance "${modelId}" animationDelay must be a non-negative number of animation durations.`);
-							}
-							let durationFrames = initial.duration ?? clip.duration * fps;
-							let segment: { offset: number; duration: number; speed: number } | undefined;
-							if (hasSegmentSettings) {
-								if (initial.duration !== undefined) {
-									throw new Error(
-										`Model instance "${modelId}" cannot combine legacy duration with normalized animation settings.`
-									);
-								}
-								const offset = initial.animationOffset ?? 0;
-								const duration = initial.animationDuration ?? (1 - offset);
-								const speed = initial.animationSpeed ?? 1;
-								if (!Number.isFinite(offset) || offset < 0 || offset >= 1) {
-									throw new Error(`Model instance "${modelId}" animationOffset must be in [0, 1).`);
-								}
-								if (!Number.isFinite(duration) || duration <= 0 || offset + duration > 1 + 1e-9) {
-									throw new Error(
-										`Model instance "${modelId}" animationDuration must be positive and fit between animationOffset and 1.`
-									);
-								}
-								if (!Number.isFinite(speed) || speed <= 0) {
-									throw new Error(`Model instance "${modelId}" animationSpeed must be a positive number.`);
-								}
-								segment = { offset, duration, speed };
-								durationFrames = clip.duration * fps * duration / speed;
-							}
-							if (!Number.isFinite(durationFrames) || durationFrames <= 0) {
-								throw new Error(`Model instance "${modelId}" animation duration must be positive.`);
-							}
-							const delayFrames = animationDelay * durationFrames;
-							if (!Number.isFinite(delayFrames)) {
-								throw new Error(`Model instance "${modelId}" animationDelay is too large.`);
-							}
-							const loopCount = parseModelLoopCount(modelDef.Initial.loop, modelId);
-							const action = mixer.clipAction(clip);
-							action.setLoop(THREE.LoopOnce, 1);
-							action.clampWhenFinished = true;
-							action.play();
-							animation = {
-								mixer,
-								segments: [{ clip, action, durationFrames, loopCount, segment }],
-								delayFrames,
-							};
-						} else if (
-							modelDef.Initial.duration !== undefined ||
-							modelDef.Initial.animationOffset !== undefined ||
-							modelDef.Initial.animationDuration !== undefined ||
-							modelDef.Initial.animationSpeed !== undefined ||
-							modelDef.Initial.animationDelay !== undefined ||
-							modelDef.Initial.loop !== undefined
-						) {
-							throw new Error(`Model instance "${modelId}" must set animationIndex (or animations[]) to use animation playback settings.`);
-						}
-					}
-					models.set(modelId, { group, meshes: modelMeshes, materials: modelMaterials, animation });
-
-					const initialPosition = modelDef.Initial.position || {};
-					const initialRotation = modelDef.Initial.rotation;
-					modelStates.set(modelId, {
-						id: modelId,
-						x: initialPosition.x || 0,
-						y: initialPosition.y || 0,
-						z: initialPosition.z || 0,
-						scale: modelDef.Initial.scale ?? 1,
-						alpha: modelDef.Initial.alpha ?? 1,
-						rotationX: (typeof initialRotation === 'object' ? initialRotation.x || 0 : 0) * Math.PI / 180,
-						rotationY: (typeof initialRotation === 'object' ? initialRotation.y || 0 : 0) * Math.PI / 180,
-						rotationZ: (typeof initialRotation === 'number'
-							? initialRotation
-							: typeof initialRotation === 'object' ? initialRotation.z || 0 : 0) * Math.PI / 180,
-						flip: modelDef.Initial.flip || false,
-						animationFrame: 0,
-					});
-				}
-
-				let terrain: Awaited<ReturnType<typeof buildTerrain>> | null = null;
-				if (animationData.Terrain) {
-					terrain = await buildTerrain(animationData.Terrain, renderer);
-					if (!isMounted) { terrain.dispose(); safeContinueRender(); return; }
-					scene.add(terrain.mesh);
-				}
-
-				animationState.setActors(actorMap);
-				animationState.setModels(modelStates);
-				animationState.setCameraSubject(cameraSubject);
-				animationState.setWorld(world as any);
-
-
-				// Swap in the completed scene before disposing the previous scene.
-				// This keeps the last rendered frame visible while models and textures load.
-				const previous = threeRef.current;
-				threeRef.current = {
-					renderer,
-					scene,
-					camera,
-					world,
-					cameraSubject,
-					actors,
-					animationState,
-					atlasTexture,
-					atlasMetaData,
-					imgWidth,
-					imgHeight,
-					models,
-					modelStates,
-					terrain,
-					terrainPosition: terrain?.position ?? null
-				};
-
-				// Paint the newly constructed scene onto the retained canvas before
-				// disposing the old renderer, so the browser never observes an empty swap.
-				animationState.updateActors(frame);
-				renderer.render(scene, camera);
-
-				if (previous) {
-					previous.terrain?.dispose();
-					previous.renderer.dispose();
-					previous.scene.clear();
-					previous.actors.forEach((actor) => {
-						actor.geometry?.dispose();
-						actor.material?.dispose();
-					});
-					previous.models.forEach(({ materials, animation }) => {
-						animation?.mixer.stopAllAction();
-						materials.forEach(({ material }) => material.dispose());
-					});
-					previous.atlasTexture.dispose();
-				}
-
-				setIsReady(true);
-				// Guarantee a re-render so the freshly built scene is painted even when
-				// nothing else is driving renders (e.g. the timeline is paused). Without
-				// this, `isReady` can end where it started and React bails out, leaving
-				// the new canvas blank until the next frame tick.
-				forceRepaint((nonce) => nonce + 1);
-				safeContinueRender();
-			} catch (err) {
-				const error = err instanceof Error ? err : new Error(String(err));
-				console.error('Failed to initialize Three.js RaceScene:', error);
-				if (isMounted) setInitializationError(error);
-				safeContinueRender();
-			}
-		})();
-
-		return () => {
-			isMounted = false;
-			safeContinueRender();
-		};
-	}, [animationData, cameraSubjectSprite, fps, handle, height, width]);
-
-	useEffect(() => {
-		return () => {
-			if (threeRef.current) {
-				const { renderer, scene, actors, atlasTexture, models, terrain } = threeRef.current;
-				terrain?.dispose();
-				renderer.dispose();
-				try {
-					renderer.forceContextLoss();
-				} catch (e) {
-					// Ignore if already lost
-				}
-				scene.clear();
-				actors.forEach((act) => {
-					act.geometry?.dispose();
-					act.material?.dispose();
-				});
-				models.forEach(({ materials, animation }) => {
-					animation?.mixer.stopAllAction();
-					materials.forEach(({ material }) => material.dispose());
-				});
-				atlasTexture.dispose();
-				threeRef.current = null;
-			}
-			raceSceneObjectRegistry.clear();
-		};
-	}, []);
-
-	// Render loop - updates every frame deterministically
-	useLayoutEffect(() => {
-		if (!isReady || !threeRef.current) return;
+	// Render current state deterministically for the latest frame.
+	const renderSceneFrame = () => {
+		if (!isReadyRef.current || !threeRef.current) return;
 
 		const {
 			renderer,
@@ -1275,13 +1340,16 @@ export const RaceScene: React.FC<{
 			terrain,
 			terrainPosition,
 		} = threeRef.current;
+		if (!animationState) return;
+
+		const { animationData: currentAnimationData, frame: currentFrame, width: viewWidth, height: viewHeight } = latestRef.current;
 
 		// 1. Advance animation state deterministically for current frame
-		animationState.updateActors(frame);
+		animationState.updateActors(currentFrame);
 
 		// 2. Camera settings
-		const scaleX_world = ROAD_WIDTH / (height * 0.5);
-		const scaleY_world = (Y_SCALE * world.ORIGIN_Y) / (height * 0.5);
+		const scaleX_world = ROAD_WIDTH / (viewHeight * 0.5);
+		const scaleY_world = (Y_SCALE * world.ORIGIN_Y) / (viewHeight * 0.5);
 		if (terrain && terrainPosition) {
 			terrain.mesh.position.set(
 				terrainPosition.x * scaleX_world,
@@ -1296,7 +1364,7 @@ export const RaceScene: React.FC<{
 		const camZ_3d = -((cameraSubject.z || 0) + CAMERA_Z_OFFSET);
 
 		camera.position.set(camX_3d, camY_3d, camZ_3d);
-		const co = animationData.cameraOrientation;
+		const co = currentAnimationData.cameraOrientation;
 		if (co) {
 			const d = Math.PI / 180;
 			camera.rotation.order = 'YXZ';   // yaw first, then pitch, then roll
@@ -1306,11 +1374,20 @@ export const RaceScene: React.FC<{
 		}
 		camera.fov = world.fov;
 		if (Math.abs(world.ORIGIN_Y - 0.5) > 0.001) {
-			camera.setViewOffset(width, height, 0, (world.ORIGIN_Y - 0.5) * height, width, height);
+			camera.setViewOffset(viewWidth, viewHeight, 0, (world.ORIGIN_Y - 0.5) * viewHeight, viewWidth, viewHeight);
 		} else {
 			camera.clearViewOffset();
 		}
 		camera.updateProjectionMatrix();
+
+		const cameraBillboardQuaternion = new THREE.Quaternion().setFromEuler(
+			new THREE.Euler(
+				((co?.x ?? 0) * Math.PI) / 180,
+				((co?.y ?? 0) * Math.PI) / 180,
+				((co?.z ?? 0) * Math.PI) / 180,
+				'YXZ'
+			)
+		);
 
 		const fovRad = (camera.fov * Math.PI) / 180;
 		const cameraDepth = 1 / Math.tan(fovRad / 2);
@@ -1341,8 +1418,8 @@ export const RaceScene: React.FC<{
 			const sy = actor.scaleY || 1;
 
 			// World 3D dimensions
-			const W_3d = (frameData.width * scale * sx) / (height * 0.5);
-			const H_3d = (frameData.height * scale * sy) / (height * 0.5);
+			const W_3d = (frameData.width * scale * sx) / (viewHeight * 0.5);
+			const H_3d = (frameData.height * scale * sy) / (viewHeight * 0.5);
 
 			// Update UVs ONLY if frame or flip state changed
 			if (actor.frame !== actor.lastFrame || actor.flip !== actor.lastFlip) {
@@ -1371,7 +1448,7 @@ export const RaceScene: React.FC<{
 				(actor.rotation3d.z || 0) - actor.rotation * Math.PI / 180,
 				'YXZ'
 			));
-			if (actor.billboard ?? animationData.Billboard ?? false) {
+			if (actor.billboard ?? currentAnimationData.Billboard ?? false) {
 				mesh.quaternion.copy(cameraBillboardQuaternion).multiply(localRotation);
 			} else {
 				mesh.quaternion.copy(localRotation);
@@ -1423,9 +1500,9 @@ export const RaceScene: React.FC<{
 				const scalingFactor = cameraDepth / dz;
 				const destW = frameData.width * scalingFactor * scale * sx;
 				const destH = frameData.height * scalingFactor * scale * sy;
-				const screenX = width * 0.5 + ((actor.x || 0) - (cameraSubject.x || 0)) * ROAD_WIDTH * scalingFactor;
+				const screenX = viewWidth * 0.5 + ((actor.x || 0) - (cameraSubject.x || 0)) * ROAD_WIDTH * scalingFactor;
 				const screenY =
-					height * world.ORIGIN_Y -
+					viewHeight * world.ORIGIN_Y -
 					(((actor.yOffset ?? actor.y) || 0) - ((cameraSubject.yOffset ?? cameraSubject.y) || 0)) *
 						(Y_SCALE * world.ORIGIN_Y) *
 						scalingFactor;
@@ -1501,7 +1578,309 @@ export const RaceScene: React.FC<{
 
 		// 4. Render current frame deterministically
 		renderer.render(scene, camera);
-		// Fast Refresh can clear the canvas without changing the current frame.
+	};
+	renderFrameRef.current = renderSceneFrame;
+
+	// Incrementally apply processed data to the persistent Three.js scene graph.
+	// Returns void if everything was applied synchronously (all needed models cached),
+	// or a Promise that resolves once uncached models finish loading and are applied.
+	const runDataUpdate = (nextData: any, camSprite: string): Promise<void> | void => {
+		const current = threeRef.current;
+		if (!current || !atlasReadyRef.current) return;
+		const { neededModelKeys } = collectSceneDefs(nextData);
+
+		const pendingLoads: Promise<unknown>[] = [];
+		for (const assetKey of neededModelKeys) {
+			const modelPath = (nextData.Models || {})[assetKey];
+			const modelUrl = getModelAssetUrl(modelPath);
+			if (!modelUrl || typeof modelPath !== 'string') continue;
+			if (!modelAssetCache.has(modelUrl)) {
+				pendingLoads.push(
+					loadModelAsset(modelPath, modelUrl).catch(err => {
+						console.error(`Failed to load model "${assetKey}" from "${modelPath}":`, err);
+					})
+				);
+			}
+		}
+
+		// Always apply latestRef so async completions can never overwrite newer edits with stale closures.
+		const applyLatestSceneGraph = () => {
+			const ctx = threeRef.current;
+			if (!isMountedRef.current || !ctx || !atlasReadyRef.current) return;
+			const latest = latestRef.current;
+			const defs = collectSceneDefs(latest.animationData);
+			try {
+				applySceneGraphUpdates(
+					ctx,
+					latest.animationData,
+					latest.cameraSubjectSprite,
+					defs.objectDefs,
+					defs.modelDefs,
+					defs.neededModelKeys,
+					fpsRef.current
+				);
+			} catch (err) {
+				console.error('Failed to apply RaceScene data update:', err);
+			}
+		};
+
+		// Terrain rebuilds are decoupled and only run when the Terrain config itself changes.
+		const terrainKey = JSON.stringify(nextData.Terrain ?? null);
+		if (terrainKey !== appliedTerrainKeyRef.current) {
+			appliedTerrainKeyRef.current = terrainKey;
+			const terrainBuildId = ++terrainRequestIdRef.current;
+			const terrainCfg = nextData.Terrain;
+			if (!terrainCfg) {
+				if (current.terrain) {
+					current.scene.remove(current.terrain.mesh);
+					current.terrain.dispose();
+					current.terrain = null;
+					current.terrainPosition = null;
+					resetTerrainHeightAt();
+				}
+			} else {
+				(async () => {
+					try {
+						const terrain = await buildTerrain(terrainCfg, current.renderer);
+						if (!isMountedRef.current || terrainBuildId !== terrainRequestIdRef.current || threeRef.current !== current) {
+							terrain.dispose();
+							return;
+						}
+						if (current.terrain) {
+							current.scene.remove(current.terrain.mesh);
+							current.terrain.dispose();
+						}
+						current.terrain = terrain;
+						current.terrainPosition = terrain.position;
+						current.scene.add(terrain.mesh);
+						renderFrameRef.current();
+					} catch (err) {
+						console.error('Failed to build terrain:', err);
+					}
+				})();
+			}
+		}
+
+		// Fast path: everything needed is cached -> apply synchronously before browser paint.
+		// The render useLayoutEffect declared below paints in the same layout-effects pass.
+		if (pendingLoads.length === 0) {
+			applyLatestSceneGraph();
+			return;
+		}
+
+		// Slow path (uncached models): keep the last frame visible on the canvas while loading,
+		// then swap scene-graph entries atomically and paint immediately.
+		return (async () => {
+			await Promise.all(pendingLoads);
+			if (!isMountedRef.current || threeRef.current !== current) return;
+			applyLatestSceneGraph();
+			renderFrameRef.current();
+			forceRepaint(n => n + 1);
+		})();
+	};
+	runDataUpdateRef.current = runDataUpdate;
+
+	// Mount-only setup: create WebGLRenderer, canvas, scene, camera and atlas texture once.
+	useEffect(() => {
+		isMountedRef.current = true;
+		isReadyRef.current = false;
+		atlasReadyRef.current = false;
+		appliedTerrainKeyRef.current = null;
+		let isMounted = true;
+		let hasContinued = false;
+		const safeContinueRender = () => {
+			if (!hasContinued) {
+				hasContinued = true;
+				continueRender(handle);
+			}
+		};
+
+		const container = containerRef.current;
+		if (!container) {
+			isMountedRef.current = false;
+			safeContinueRender();
+			return;
+		}
+
+		const canvas = document.createElement('canvas');
+		canvas.width = width;
+		canvas.height = height;
+		canvas.style.width = '100%';
+		canvas.style.height = '100%';
+		canvas.style.position = 'absolute';
+		canvas.style.top = '0';
+		canvas.style.left = '0';
+		container.appendChild(canvas);
+
+		const initialData = latestRef.current.animationData;
+		const renderer = new THREE.WebGLRenderer({
+			canvas,
+			alpha: true,
+			premultipliedAlpha: true,
+			antialias: true,
+			powerPreference: 'high-performance',
+		});
+		renderer.setSize(width, height, false);
+		renderer.setPixelRatio(1);
+		renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+		renderer.toneMapping = THREE.NoToneMapping;
+
+		const scene = new THREE.Scene();
+		scene.add(new THREE.AmbientLight(0xffffff, 1.5));
+		const keyLight = new THREE.DirectionalLight(0xffffff, 2);
+		keyLight.position.set(-1, 2, 3);
+		scene.add(keyLight);
+
+		const atlasTexture = new THREE.Texture();
+		atlasTexture.colorSpace = THREE.LinearSRGBColorSpace;
+		atlasTexture.flipY = false;
+		// The atlas RGB is already premultiplied; do not premultiply it again on upload.
+		atlasTexture.premultiplyAlpha = false;
+		atlasTexture.generateMipmaps = false;
+		atlasTexture.minFilter = THREE.LinearFilter;
+		atlasTexture.magFilter = THREE.LinearFilter;
+
+		const initialFov = initialData.FOV || 120;
+		const initialOriginY = initialData.ORIGIN_Y || 0.6;
+		const camera = new THREE.PerspectiveCamera(initialFov, width / height, 1, 200000);
+		camera.up.set(0, 1, 0);
+
+		const cameraSubject = new DynamicObject({
+			name: 'cameraSubject',
+			frame: latestRef.current.cameraSubjectSprite,
+			x: 0,
+			yOffset: 0,
+			y: 0,
+			z: 1000,
+			scale: 1,
+			rotation: 0,
+			semp: true,
+			alpha: 0,
+		});
+		const world = new SimpleWorld(initialFov, initialOriginY, cameraSubject);
+
+		raceSceneObjectRegistry.clear();
+
+		threeRef.current = {
+			renderer,
+			scene,
+			camera,
+			world,
+			cameraSubject,
+			actors: [],
+			actorMap: new Map(),
+			animationState: null,
+			atlasTexture,
+			atlasMetaData: {},
+			imgWidth: 5600,
+			imgHeight: 5400,
+			models: new Map(),
+			modelStates: new Map(),
+			terrain: null,
+			terrainPosition: null,
+			fogKey: '',
+		};
+
+		(async () => {
+			try {
+				const assets = await loadAtlasAssets();
+				if (!isMounted) {
+					safeContinueRender();
+					return;
+				}
+				atlasTexture.image = assets.image;
+				atlasTexture.needsUpdate = true;
+				if (threeRef.current) {
+					threeRef.current.atlasMetaData = assets.metaData;
+					threeRef.current.imgWidth = assets.imgWidth;
+					threeRef.current.imgHeight = assets.imgHeight;
+				}
+				atlasReadyRef.current = true;
+
+				const result = runDataUpdateRef.current(
+					latestRef.current.animationData,
+					latestRef.current.cameraSubjectSprite
+				);
+				if (result) await result;
+				if (!isMounted) {
+					safeContinueRender();
+					return;
+				}
+
+				isReadyRef.current = true;
+				setIsReady(true);
+				renderFrameRef.current();
+				forceRepaint(nonce => nonce + 1);
+				safeContinueRender();
+			} catch (err) {
+				const error = err instanceof Error ? err : new Error(String(err));
+				console.error('Failed to initialize Three.js RaceScene:', error);
+				if (isMounted) setInitializationError(error);
+				safeContinueRender();
+			}
+		})();
+
+		return () => {
+			isMounted = false;
+			isMountedRef.current = false;
+			atlasReadyRef.current = false;
+			isReadyRef.current = false;
+			terrainRequestIdRef.current++;
+			safeContinueRender();
+
+			const current = threeRef.current;
+			threeRef.current = null;
+			raceSceneObjectRegistry.clear();
+			resetTerrainHeightAt();
+
+			current?.terrain?.dispose();
+			if (current) {
+				current.scene.clear();
+				current.actors.forEach((act) => {
+					act.geometry?.dispose();
+					act.material?.dispose();
+				});
+				current.models.forEach(({ materials, animation }) => {
+					animation?.mixer.stopAllAction();
+					materials.forEach(({ material }) => material.dispose());
+				});
+				current.renderer.dispose();
+				try {
+					current.renderer.forceContextLoss();
+				} catch (e) {
+					// Ignore if already lost
+				}
+				current.atlasTexture.dispose();
+			}
+			if (canvas.parentElement) canvas.parentElement.removeChild(canvas);
+		};
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [handle]);
+
+	// Data updates: apply scene-graph changes incrementally without recreating the WebGL context,
+	// clearing the canvas, or creating new delayRender handles. Runs before the render layout
+	// effect below so synchronous updates paint in the exact same frame as the commit.
+	useLayoutEffect(() => {
+		if (!atlasReadyRef.current || !threeRef.current) return;
+		const result = runDataUpdate(animationData, cameraSubjectSprite);
+		if (result) {
+			result.catch(err => console.error('Failed to apply RaceScene data update:', err));
+		}
+	}, [animationData, cameraSubjectSprite, fps]);
+
+	// Keep renderer size and camera aspect in sync if composition dimensions change.
+	useLayoutEffect(() => {
+		const current = threeRef.current;
+		if (!current) return;
+		current.renderer.setSize(width, height, false);
+		current.camera.aspect = width / height;
+		current.camera.updateProjectionMatrix();
+	}, [width, height]);
+
+	// Render loop - updates every frame deterministically
+	useLayoutEffect(() => {
+		if (!isReady) return;
+		renderFrameRef.current();
 	});
 
 	if (initializationError) throw initializationError;

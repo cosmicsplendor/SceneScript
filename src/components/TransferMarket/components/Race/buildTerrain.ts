@@ -34,6 +34,12 @@ function compile(expr: string | undefined, args: string[], fallback: number) {
 let heightAt: (x: number, z: number) => number = () => 0;
 /** Use this to ground sprites/models on the terrain. */
 export const terrainHeightAt = (x: number, z: number) => heightAt(x, z);
+export const resetTerrainHeightAt = () => {
+	heightAt = () => 0;
+};
+
+// Cache terrain textures across rebuilds so changing terrain parameters never re-downloads or re-uploads textures.
+const terrainTextureCache = new Map<string, Promise<THREE.Texture>>();
 
 export async function buildTerrain(cfg: TerrainConfig, renderer: THREE.WebGLRenderer) {
 	const segments = cfg.segments ?? 64;
@@ -84,12 +90,22 @@ export async function buildTerrain(cfg: TerrainConfig, renderer: THREE.WebGLRend
 	// Textures
 	const loader = new THREE.TextureLoader();
 	const aniso = renderer.capabilities.getMaxAnisotropy();
-	const loadTex = async (path: string) => {
-		const t = await loader.loadAsync(staticFile(path));
-		t.wrapS = t.wrapT = THREE.RepeatWrapping;
-		t.colorSpace = THREE.LinearSRGBColorSpace; // matches your renderer output setup
-		t.anisotropy = aniso;
-		return t;
+	const loadTex = (path: string): Promise<THREE.Texture> => {
+		const url = staticFile(path);
+		const cached = terrainTextureCache.get(url);
+		if (cached) return cached;
+		const promise = loader.loadAsync(url).then((t) => {
+			t.wrapS = t.wrapT = THREE.RepeatWrapping;
+			t.colorSpace = THREE.LinearSRGBColorSpace; // matches your renderer output setup
+			t.anisotropy = aniso;
+			t.needsUpdate = true;
+			return t;
+		});
+		promise.catch(() => {
+			if (terrainTextureCache.get(url) === promise) terrainTextureCache.delete(url);
+		});
+		terrainTextureCache.set(url, promise);
+		return promise;
 	};
 	const baseTex = await loadTex(cfg.baseTexture);
 	const hillTex = cfg.hillTexture ? await loadTex(cfg.hillTexture) : baseTex;
@@ -130,10 +146,9 @@ diffuseColor *= mix(texture2D(uBase, vTerrainUv), texture2D(uHill, vTerrainUv), 
 		mesh,
 		position: { x: px, y: py, z: pz },
 		dispose() {
+			// Textures are cached and shared across terrain rebuilds; only dispose per-build geometry/material.
 			geometry.dispose();
 			material.dispose();
-			baseTex.dispose();
-			if (hillTex !== baseTex) hillTex.dispose();
 		},
 	};
 }

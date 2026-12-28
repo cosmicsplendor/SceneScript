@@ -24,8 +24,6 @@ export default (animationData: any): number => {
         return Array.isArray(kf) && kf.length > 0 && Array.isArray(kf[0]);
     };
 
-    console.log({ startIndex });
-
     // Sum durations of all events before the start sequence
     for (let i = 0; i < startIndex; i++) {
         const event = animationData.Sequence[i];
@@ -72,7 +70,6 @@ export default (animationData: any): number => {
 
         // UNIFIED DURATION LOGIC: Always scale the original duration by maxTimeInEvent
         const normalizedDuration = Math.round(event.Duration * maxTimeInEvent);
-        console.log({ maxTimeInEvent, normalizedDuration });
         totalFrames += normalizedDuration;
     }
     return totalFrames;

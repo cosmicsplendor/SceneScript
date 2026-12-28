@@ -424,7 +424,7 @@ const EditorApp = () => {
     }
   };
 
-  // Preview: commit 125ms after typing stops, and only when parse + schema both pass.
+  // Preview: commit 25ms after typing stops, and only when parse + schema both pass.
   useEffect(() => {
     if (skipNextDebounceRef.current) {
       skipNextDebounceRef.current = false;
@@ -494,7 +494,9 @@ const EditorApp = () => {
   // Apply UI edits immediately and cancel pending typing debounces.
   const commitFromUi = (nextSource: string) => {
     cancelTypingDebounces();
-    skipNextDebounceRef.current = true;
+    if (nextSource !== source) {
+      skipNextDebounceRef.current = true;
+    }
     setPreviewOverride(null);
     setSource(nextSource);
     try {
@@ -524,6 +526,8 @@ const EditorApp = () => {
   };
 
   const previewData = previewOverride ?? lastGood;
+  // Memoize inputProps so Player doesn't re-resolve composition props on every frame tick.
+  const playerInputProps = useMemo(() => ({ data: previewData }), [previewData]);
   const activeSequence = useMemo(
     () => getActiveSequence(validation.ok ? validation.data : lastGood),
     [validation, lastGood],
@@ -779,7 +783,7 @@ const EditorApp = () => {
               <Player
                 ref={playerRef}
                 component={Preview}
-                inputProps={{ data: previewData }}
+                inputProps={playerInputProps}
                 durationInFrames={durationInFrames}
                 fps={FPS}
                 compositionWidth={1280}
