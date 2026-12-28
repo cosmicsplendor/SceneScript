@@ -668,6 +668,20 @@ const EditorApp = () => {
     setSource(PLACEHOLDER_YAML);
   };
 
+  const blurLeftEditor = () => {
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      (
+        active.closest('.cm-editor') ||
+        active.isContentEditable ||
+        active.matches('input, textarea, select, [contenteditable="true"]')
+      )
+    ) {
+      active.blur();
+    }
+  };
+
   return (
     <div style={{ display: 'grid', gridTemplateColumns: '42% 58%', gridTemplateRows: '100vh', height: '100vh', overflow: 'hidden', background: c.appBg, color: c.text, userSelect: 'none', WebkitUserSelect: 'none' }}>
       <section ref={leftSectionRef} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, overflow: 'hidden', borderRight: `1px solid ${c.border}` }}>
@@ -773,7 +787,10 @@ const EditorApp = () => {
         )}
       </section>
 
-      <main style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, background: c.mainBg }}>
+      <main
+        onPointerDown={blurLeftEditor}
+        style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, background: c.mainBg }}
+      >
         <div style={{ height: 44, flex: '0 0 44px', display: 'flex', alignItems: 'center', gap: 10, padding: '0 12px', borderBottom: `1px solid ${c.border}` }}>
           <span style={{ fontSize: 12, color: c.muted }}>Theme</span>
           <div style={{ display: 'inline-flex', border: `1px solid ${c.border}`, borderRadius: 6, overflow: 'hidden' }}>
@@ -869,6 +886,7 @@ const EditorApp = () => {
                 <div
                   ref={laneRef}
                   onPointerDown={(event) => {
+                    blurLeftEditor();
                     event.preventDefault();
                     event.currentTarget.setPointerCapture(event.pointerId);
                     seekFromPointer(event);

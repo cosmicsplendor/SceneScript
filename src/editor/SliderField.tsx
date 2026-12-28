@@ -303,7 +303,7 @@ export function RotationBox({
         border: `1px solid ${colors?.border ?? '#333'}`,
         background: colors?.inputBg ?? '#fff',
         overflow: 'hidden',
-        cursor: disabled ? 'not-allowed' : 'ew-resize',
+        cursor: disabled ? 'not-allowed' : 'default',
         opacity: disabled ? 0.5 : 1,
         userSelect: 'none',
         touchAction: 'none',
@@ -326,6 +326,7 @@ export function RotationBox({
           zIndex: 1,
           display: 'flex',
           alignItems: 'center',
+          justifyContent: 'space-between',
           height: '100%',
           padding: '0 6px',
           fontSize: 11,
@@ -334,7 +335,23 @@ export function RotationBox({
           pointerEvents: 'none',
         }}
       >
-        {axis}
+        <span>{axis}</span>
+      </span>
+      <span
+        style={{
+          position: 'absolute',
+          inset: 0,
+          zIndex: 2,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          fontSize: 10,
+          fontFamily: 'Consolas, Monaco, monospace',
+          color: pct > 52 ? '#fff' : (colors?.text ?? '#eee'),
+          pointerEvents: 'none',
+        }}
+      >
+        {Math.round(deg)}°
       </span>
     </div>
   );
