@@ -546,13 +546,14 @@ const EditorApp = () => {
                 <div
                   ref={laneRef}
                   onPointerDown={(event) => {
+                    event.preventDefault();
                     event.currentTarget.setPointerCapture(event.pointerId);
                     seekFromPointer(event);
                   }}
                   onPointerMove={(event) => {
                     if (event.buttons === 1) seekFromPointer(event);
                   }}
-                  style={{ position: 'relative', overflowX: 'hidden', overflowY: 'auto', cursor: 'crosshair', touchAction: 'none', background: c.laneBg }}
+                  style={{ position: 'relative', overflowX: 'hidden', overflowY: 'auto', cursor: 'crosshair', touchAction: 'none', background: c.laneBg, userSelect: 'none', WebkitUserSelect: 'none' }}
                 >
                   <div style={{ height: 24, position: 'relative', borderBottom: `1px solid ${c.rulerBorder}`, background: c.rulerBg }}>
                     {ticks.map((frame) => (
