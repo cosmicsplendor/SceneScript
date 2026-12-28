@@ -11,6 +11,7 @@ import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { yaml as yamlLanguage } from '@codemirror/lang-yaml';
 import { tags } from '@lezer/highlight';
 import { RaceScene } from './components/TransferMarket/components/Race';
+import { createRaceSchema, formatZodIssues, type FrameRegistry } from './components/TransferMarket/components/Race/schema';
 import './tailwind.css';
 import './fonts.css';
 
@@ -166,7 +167,7 @@ Sequence:
     Objects:
       - ID: example
         Initial:
-          frame: dot
+          frame: clifftop
           pos:
             x: 0
             y: 0
@@ -174,10 +175,10 @@ Sequence:
           scale: 1
         Keyframes:
           - Time: 0
-            Frame: dot
+            Frame: clifftop
             Alpha: 1
           - Time: 5
-            Frame: dot
+            Frame: clifftop
             Alpha: 1
 `;
 
@@ -330,6 +331,8 @@ const EditorApp = () => {
   const [mode, setMode] = useState<ThemeMode>('dark');
   const [source, setSource] = useState(loadInitialYaml);
   const [error, setError] = useState<string | null>(null);
+  const [frameNames, setFrameNames] = useState<FrameRegistry>(null);
+  const [lastGood, setLastGood] = useState<any>(null);
   const [currentFrame, setCurrentFrame] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const playerRef = useRef<PlayerRef>(null);
@@ -337,40 +340,87 @@ const EditorApp = () => {
 
   const c = PALETTES[mode];
 
-  const parsed = useMemo(() => {
+  // Load texture-atlas frame names so sprite references can be validated.
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/texatlas/atlasmeta.cson')
+      .then((response) => response.json())
+      .then((meta: Record<string, unknown>) => {
+        if (cancelled) return;
+        const names = new Set(Object.keys(meta).filter((key) => key !== '_generated'));
+        setFrameNames(names);
+      })
+      .catch(() => {
+        // Atlas unavailable: leave frameNames null so frame checks are skipped.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const schema = useMemo(() => createRaceSchema(frameNames), [frameNames]);
+
+  // Evaluate on every keystroke so the "out of date" dot can react immediately.
+  const validation = useMemo(() => {
     try {
       const data = yaml.load(source);
       if (!data || typeof data !== 'object' || Array.isArray(data)) {
-        throw new Error('The document must contain a YAML object.');
+        return { ok: false as const, data: null, message: 'The document must contain a YAML object.' };
       }
-      setError(null);
-      return data;
+      const result = schema.safeParse(data);
+      if (!result.success) {
+        return { ok: false as const, data: null, message: formatZodIssues(result.error) };
+      }
+      return { ok: true as const, data, message: null };
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-      return null;
+      return {
+        ok: false as const,
+        data: null,
+        message: reason instanceof Error ? reason.message : String(reason),
+      };
     }
-  }, [source]);
+  }, [source, schema]);
 
+  const stale = !validation.ok;
+
+  // Preview: commit ~300ms after typing stops, and only when parse + schema both pass.
   useEffect(() => {
-    if (!parsed) return;
+    if (!validation.ok) return;
+    const timeout = window.setTimeout(() => setLastGood(validation.data), 300);
+    return () => window.clearTimeout(timeout);
+  }, [validation]);
+
+  // Errors: surface after ~1.5s of stillness, clear the instant the text is valid.
+  useEffect(() => {
+    if (validation.ok) {
+      setError(null);
+      return;
+    }
+    const timeout = window.setTimeout(() => setError(validation.message), 1500);
+    return () => window.clearTimeout(timeout);
+  }, [validation]);
+
+  // Autosave: valid documents only, ~500ms after typing stops.
+  useEffect(() => {
+    if (!validation.ok) return;
     const timeout = window.setTimeout(() => {
       localStorage.setItem(STORAGE_KEY, source);
-    }, 300);
+    }, 500);
     return () => window.clearTimeout(timeout);
-  }, [parsed, source]);
+  }, [validation, source]);
 
   const durationInFrames = useMemo(() => {
-    if (!parsed) return FPS * 5;
-    const sequence = (parsed as any).Sequence;
+    if (!lastGood) return FPS * 5;
+    const sequence = (lastGood as any).Sequence;
     if (!Array.isArray(sequence)) return FPS * 5;
     return sequence.reduce((total, event) => {
       const duration = Number(event?.Duration);
       return total + (Number.isFinite(duration) && duration > 0 ? duration : 0);
     }, 0) || FPS * 5;
-  }, [parsed]);
+  }, [lastGood]);
 
   const timeline = useMemo(() => {
-    const sequence = parsed ? (parsed as any).Sequence : null;
+    const sequence = lastGood ? (lastGood as any).Sequence : null;
     if (!Array.isArray(sequence)) return { sequences: [], objectTracks: [] };
 
     let offset = 0;
@@ -415,7 +465,7 @@ const EditorApp = () => {
     });
 
     return { sequences, objectTracks };
-  }, [parsed]);
+  }, [lastGood]);
 
   useEffect(() => {
     const player = playerRef.current;
@@ -434,7 +484,7 @@ const EditorApp = () => {
       player.removeEventListener('pause', onPause);
       player.removeEventListener('ended', onEnded);
     };
-  }, [parsed, durationInFrames]);
+  }, [lastGood, durationInFrames]);
 
   const seek = (frame: number) => {
     const safeFrame = Math.max(0, Math.min(durationInFrames - 1, Math.round(frame)));
@@ -468,7 +518,7 @@ const EditorApp = () => {
         </header>
         <CodeEditor value={source} onChange={setSource} palette={c} dark={mode === 'dark'} />
         {error && (
-          <div style={{ maxHeight: 90, overflow: 'auto', padding: '8px 12px', background: c.errorBg, color: c.errorText, fontSize: 12 }}>
+          <div style={{ maxHeight: 90, overflow: 'auto', padding: '8px 12px', background: c.errorBg, color: c.errorText, fontSize: 12, whiteSpace: 'pre-wrap' }}>
             {error}
           </div>
         )}
@@ -503,15 +553,24 @@ const EditorApp = () => {
               );
             })}
           </div>
+          {stale && lastGood && (
+            <span
+              title="Preview out of date — showing the last valid document"
+              style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: c.muted }}
+            >
+              <span style={{ width: 8, height: 8, borderRadius: '50%', background: c.playhead }} />
+              Preview out of date
+            </span>
+          )}
         </div>
 
-        {parsed ? (
+        {lastGood ? (
           <>
             <div style={{ flex: '1 1 62%', minHeight: 220, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '12px 16px' }}>
               <Player
                 ref={playerRef}
                 component={Preview}
-                inputProps={{ data: parsed }}
+                inputProps={{ data: lastGood }}
                 durationInFrames={durationInFrames}
                 fps={FPS}
                 compositionWidth={1280}
