@@ -5,8 +5,7 @@ import {
 	useCurrentFrame,
 	useVideoConfig,
 } from 'remotion';
-import rawAnimationData from './../../../../../animation.yaml';
-import React, { useEffect, useRef, useState, useLayoutEffect } from 'react';
+import React, { useEffect, useRef, useState, useLayoutEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader';
@@ -181,8 +180,8 @@ class SimpleWorld {
 }
 
 // Deep clone raw YAML data so we NEVER mutate the Webpack-cached module across HMR cycles
-function initProcessedAnimationData() {
-	const cloned = JSON.parse(JSON.stringify(rawAnimationData));
+function initProcessedAnimationData(sourceData: any = {}) {
+	const cloned = JSON.parse(JSON.stringify(sourceData));
 	const startFrame = getStartSequenceFrame(cloned);
 	const xOffset = cloned.XOffset || 0;
 	const zOffset = cloned.ZOffset || 0;
@@ -192,7 +191,7 @@ function initProcessedAnimationData() {
 	return { data: cloned, startSequenceFrame: startFrame };
 }
 
-const { data: animationData, startSequenceFrame } = initProcessedAnimationData();
+const { startSequenceFrame } = initProcessedAnimationData({});
 export { startSequenceFrame };
 
 export const raceSceneObjectRegistry = new Map<string, DynamicObject>();
@@ -614,10 +613,14 @@ export const RaceScene: React.FC<{
 	cameraSubjectSprite?: string;
 	passive?: boolean;
 	[key: string]: any;
-}> = ({ cameraSubjectSprite = 'dot' }) => {
+}> = ({ data, cameraSubjectSprite = 'dot' }) => {
 	const containerRef = useRef<HTMLDivElement>(null);
 	const { width, height, fps } = useVideoConfig();
 	const frame = useCurrentFrame();
+	const { data: animationData } = useMemo(
+		() => initProcessedAnimationData(data ?? {}),
+		[data]
+	);
 
 	const [isReady, setIsReady] = useState(false);
 	const [initializationError, setInitializationError] = useState<Error | null>(null);

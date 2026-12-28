@@ -4,6 +4,7 @@
   "description": "Cinematic detective timeline animation using Remotion",
   "scripts": {
     "start": "remotion studio --port=3000 REMOTION_STUDIO_PORT=3000 --log=verbose",
+    "editor": "vite --host 0.0.0.0",
     "build": "remotion render DetectiveTimeline out/timeline.mp4",
     "build:intro": "remotion render Intro out/intro.mp4",
     "build:parallax": "remotion render ParallaxScene out/parallax.mp4",
@@ -20,6 +21,7 @@
   "dependencies": {
     "@remotion/bundler": "^4.0.133",
     "@remotion/cli": "^4.0.325",
+    "@remotion/player": "^4.0.325",
     "@remotion/renderer": "^4.0.133",
     "@remotion/tailwind": "^4.0.305",
     "@remotion/three": "4.0.340",
@@ -43,6 +45,7 @@
   },
   "devDependencies": {
     "@remotion/eslint-config": "^4.0.133",
+    "@vitejs/plugin-react": "^4.3.4",
     "@types/react": "^18.2.38",
     "@types/three": "^0.187.0",
     "@types/web": "^0.0.129",
@@ -52,6 +55,7 @@
     "prettier": "^3.1.1",
     "tailwindcss": "^4.1.7",
     "typescript": "^5.3.3",
+    "vite": "^5.4.14",
     "yaml-loader": "^0.8.1"
   },
   "engines": {

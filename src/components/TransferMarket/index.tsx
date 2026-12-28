@@ -12,11 +12,12 @@ import feelingDizzy from "./assets/lottie/feelingDizzy.json"
 import { StandaloneLottie } from './components/StandaloneLottie';
 import Captioned from "../Captioned";
 import { EyelineTemplate } from "../EyelineTemplate";
-export const TransferMarket: React.FC = () => {
+import rawAnimationData from "../../../animation.yaml";
+export const TransferMarket: React.FC<{ data?: Object }> = ({ data }) => {
   const bubbles = speechBubbleData.map(d => ({ ...d, start: d.start - startSequenceFrame }));
   return (
     <AbsoluteFill>
-      <RaceScene />
+      <RaceScene data={data ?? rawAnimationData} />
       <Sequence from={0}>
         <Audio src={staticFile('narration.wav')} startFrom={startSequenceFrame} />
       </Sequence>
