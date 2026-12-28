@@ -84,17 +84,37 @@ export function SliderField({
     const startHi = Math.max(hi, value);
     holdValRef.current = value;
 
+    let tickCount = 0;
     const applyStep = () => {
-      const next = bound(round(holdValRef.current + d));
+      let mult = 1;
+      if (!clamp) {
+        if (tickCount >= 34) mult = 10;
+        else if (tickCount >= 22) mult = 5;
+        else if (tickCount >= 10) mult = 2;
+      }
+      tickCount += 1;
+      const next = bound(round(holdValRef.current + d * mult));
       holdValRef.current = next;
       setLive({ v: next, lo: clamp ? min : Math.min(startLo, next), hi: clamp ? max : Math.max(startHi, next) });
       onPreview(next);
     };
 
+    const scheduleNext = () => {
+      const delay = clamp
+        ? Math.max(50, 80 - tickCount * 2)
+        : Math.max(28, 75 - tickCount * 2);
+      holdDelayRef.current = window.setTimeout(() => {
+        if (!holdingRef.current) return;
+        applyStep();
+        scheduleNext();
+      }, delay);
+    };
+
     applyStep();
     holdDelayRef.current = window.setTimeout(() => {
-      holdDelayRef.current = null;
-      holdIntervalRef.current = window.setInterval(applyStep, 75);
+      if (!holdingRef.current) return;
+      applyStep();
+      scheduleNext();
     }, 300);
   };
 
