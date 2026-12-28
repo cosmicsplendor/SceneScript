@@ -649,7 +649,6 @@ export const RaceScene: React.FC<{
 
 	// Phase 1: Initialize Three.js once on mount
 	useEffect(() => {
-		setIsReady(false);
 		setInitializationError(null);
 		let isMounted = true;
 		let hasContinued = false;
@@ -666,11 +665,6 @@ export const RaceScene: React.FC<{
 			return;
 		}
 
-		// Clean up any existing children in container
-		while (container.firstChild) {
-			container.removeChild(container.firstChild);
-		}
-
 		// Create a fresh canvas element to guarantee a clean WebGL context on every mount/HMR cycle
 		const canvas = document.createElement('canvas');
 		canvas.width = width;
@@ -680,7 +674,6 @@ export const RaceScene: React.FC<{
 		canvas.style.position = 'absolute';
 		canvas.style.top = '0';
 		canvas.style.left = '0';
-		container.appendChild(canvas);
 
 		(async () => {
 			try {
@@ -1165,6 +1158,9 @@ export const RaceScene: React.FC<{
 				animationState.setWorld(world as any);
 
 
+				// Swap in the completed scene before disposing the previous scene.
+				// This keeps the last rendered frame visible while models and textures load.
+				const previous = threeRef.current;
 				threeRef.current = {
 					renderer,
 					scene,
@@ -1182,7 +1178,28 @@ export const RaceScene: React.FC<{
 					terrain,
 					terrainPosition: terrain?.position ?? null
 				};
-				
+				container.replaceChildren(canvas);
+
+				if (previous) {
+					previous.terrain?.dispose();
+					previous.renderer.dispose();
+					try {
+						previous.renderer.forceContextLoss();
+					} catch (e) {
+						// Ignore if already lost
+					}
+					previous.scene.clear();
+					previous.actors.forEach((actor) => {
+						actor.geometry?.dispose();
+						actor.material?.dispose();
+					});
+					previous.models.forEach(({ materials, animation }) => {
+						animation?.mixer.stopAllAction();
+						materials.forEach(({ material }) => material.dispose());
+					});
+					previous.atlasTexture.dispose();
+				}
+
 				setIsReady(true);
 				// Guarantee a re-render so the freshly built scene is painted even when
 				// nothing else is driving renders (e.g. the timeline is paused). Without
@@ -1201,6 +1218,11 @@ export const RaceScene: React.FC<{
 		return () => {
 			isMounted = false;
 			safeContinueRender();
+		};
+	}, [animationData, cameraSubjectSprite, fps, handle, height, width]);
+
+	useEffect(() => {
+		return () => {
 			if (threeRef.current) {
 				const { renderer, scene, actors, atlasTexture, models, terrain } = threeRef.current;
 				terrain?.dispose();
@@ -1224,7 +1246,7 @@ export const RaceScene: React.FC<{
 			}
 			raceSceneObjectRegistry.clear();
 		};
-	}, [animationData, cameraSubjectSprite, fps, handle, height, width]);
+	}, []);
 
 	// Render loop - updates every frame deterministically
 	useLayoutEffect(() => {

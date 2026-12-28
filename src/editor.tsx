@@ -383,10 +383,10 @@ const EditorApp = () => {
 
   const stale = !validation.ok;
 
-  // Preview: commit ~300ms after typing stops, and only when parse + schema both pass.
+  // Preview: commit ~100ms after typing stops, and only when parse + schema both pass.
   useEffect(() => {
     if (!validation.ok) return;
-    const timeout = window.setTimeout(() => setLastGood(validation.data), 300);
+    const timeout = window.setTimeout(() => setLastGood(validation.data), 100);
     return () => window.clearTimeout(timeout);
   }, [validation]);
 
