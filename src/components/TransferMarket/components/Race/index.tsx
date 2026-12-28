@@ -623,6 +623,9 @@ export const RaceScene: React.FC<{
 	);
 
 	const [isReady, setIsReady] = useState(false);
+	// Bumped after (re)initialising the scene to force a repaint even when nothing
+	// else drives renders (e.g. the timeline is paused).
+	const [, forceRepaint] = useState(0);
 	const [initializationError, setInitializationError] = useState<Error | null>(null);
 	const [handle] = useState(() => delayRender('Loading Three.js race scene...'));
 
@@ -1181,6 +1184,11 @@ export const RaceScene: React.FC<{
 				};
 				
 				setIsReady(true);
+				// Guarantee a re-render so the freshly built scene is painted even when
+				// nothing else is driving renders (e.g. the timeline is paused). Without
+				// this, `isReady` can end where it started and React bails out, leaving
+				// the new canvas blank until the next frame tick.
+				forceRepaint((nonce) => nonce + 1);
 				safeContinueRender();
 			} catch (err) {
 				const error = err instanceof Error ? err : new Error(String(err));
