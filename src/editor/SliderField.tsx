@@ -220,3 +220,122 @@ export function SliderField({
     </div>
   );
 }
+
+type RotationBoxProps = {
+  axis: 'x' | 'y' | 'z';
+  value: number;
+  disabled?: boolean;
+  colors?: ControlColors;
+  onPreview: (deg: number) => void;
+  onCommit: (deg: number) => void;
+};
+
+/** Draggable 0°–360° progress-box control for a single rotation axis. */
+export function RotationBox({
+  axis,
+  value,
+  disabled = false,
+  colors,
+  onPreview,
+  onCommit,
+}: RotationBoxProps) {
+  const [live, setLive] = useState<number | null>(null);
+  const draggingRef = useRef(false);
+  const liveRef = useRef(value);
+
+  const deg = live ?? value;
+  const clamped = Math.max(0, Math.min(360, deg));
+  const pct = (clamped / 360) * 100;
+
+  const degFromPointer = (el: HTMLDivElement, clientX: number) => {
+    const rect = el.getBoundingClientRect();
+    const ratio = rect.width > 0 ? Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) : 0;
+    return Math.round(ratio * 360);
+  };
+
+  const handleDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (disabled || e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    draggingRef.current = true;
+    const next = degFromPointer(e.currentTarget, e.clientX);
+    liveRef.current = next;
+    setLive(next);
+    onPreview(next);
+  };
+
+  const handleMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingRef.current) return;
+    const next = degFromPointer(e.currentTarget, e.clientX);
+    if (next !== liveRef.current) {
+      liveRef.current = next;
+      setLive(next);
+      onPreview(next);
+    }
+  };
+
+  const handleUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    onCommit(liveRef.current);
+    setLive(null);
+  };
+
+  return (
+    <div
+      role="slider"
+      aria-label={`Rotation ${axis}`}
+      aria-valuemin={0}
+      aria-valuemax={360}
+      aria-valuenow={Math.round(clamped)}
+      title={`${axis}: ${Math.round(deg)}° (drag 0°–360°)`}
+      onPointerDown={handleDown}
+      onPointerMove={handleMove}
+      onPointerUp={handleUp}
+      onPointerCancel={handleUp}
+      style={{
+        position: 'relative',
+        height: 24,
+        borderRadius: 4,
+        border: `1px solid ${colors?.border ?? '#333'}`,
+        background: colors?.inputBg ?? '#fff',
+        overflow: 'hidden',
+        cursor: disabled ? 'not-allowed' : 'ew-resize',
+        opacity: disabled ? 0.5 : 1,
+        userSelect: 'none',
+        touchAction: 'none',
+      }}
+    >
+      <div
+        style={{
+          position: 'absolute',
+          left: 0,
+          top: 0,
+          bottom: 0,
+          width: `${pct}%`,
+          background: colors?.accent ?? '#3b6ea5',
+          pointerEvents: 'none',
+        }}
+      />
+      <span
+        style={{
+          position: 'relative',
+          zIndex: 1,
+          display: 'flex',
+          alignItems: 'center',
+          height: '100%',
+          padding: '0 6px',
+          fontSize: 11,
+          fontWeight: 600,
+          color: pct > 18 ? '#fff' : (colors?.muted ?? '#888'),
+          pointerEvents: 'none',
+        }}
+      >
+        {axis}
+      </span>
+    </div>
+  );
+}

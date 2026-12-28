@@ -18,7 +18,7 @@ import {
   setObjectInitialPathInYaml,
   setObjectKeyframeFieldInYaml,
 } from './yamlOps';
-import { ControlColors, SliderField } from './SliderField';
+import { ControlColors, RotationBox, SliderField } from './SliderField';
 
 type KfPropKey = 'Position' | 'Scale' | 'Alpha' | 'Rotation' | 'Frame' | 'Flip';
 const KF_PROPS: KfPropKey[] = ['Position', 'Scale', 'Alpha', 'Rotation', 'Frame', 'Flip'];
@@ -460,34 +460,18 @@ export const ObjectsPanel: React.FC<ObjectsPanelProps> = ({
                     onCommit={(v) => commitInitial(objIndex, ['alpha'], v)}
                   />
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 2 }}>
-                    <span style={{ fontSize: 10, color: colors.muted }}>Rotation (deg)</span>
+                    <span style={{ fontSize: 10, color: colors.muted }}>Rotation</span>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
                       {(['x', 'y', 'z'] as const).map((axis) => (
-                        <label key={axis} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: colors.muted }}>
-                          {axis}
-                          <input
-                            type="number"
-                            step="any"
-                            defaultValue={initRot[axis]}
-                            key={`rot-${objIndex}-${axis}-${initRot[axis]}`}
-                            disabled={disabled}
-                            onBlur={(e) => {
-                              const parsed = parseFloat(e.target.value);
-                              if (!Number.isFinite(parsed)) {
-                                e.target.value = String(initRot[axis]);
-                                return;
-                              }
-                              if (parsed !== initRot[axis]) {
-                                const nextRot = { ...initRot, [axis]: parsed };
-                                commitInitial(objIndex, ['rotation'], nextRot);
-                              }
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                            }}
-                            style={labelInputStyle(colors, disabled)}
-                          />
-                        </label>
+                        <RotationBox
+                          key={axis}
+                          axis={axis}
+                          value={initRot[axis]}
+                          disabled={disabled}
+                          colors={colors}
+                          onPreview={(deg) => previewInitial(objIndex, ['rotation'], { ...initRot, [axis]: deg })}
+                          onCommit={(deg) => commitInitial(objIndex, ['rotation'], { ...initRot, [axis]: deg })}
+                        />
                       ))}
                     </div>
                   </div>
@@ -715,7 +699,7 @@ export const ObjectsPanel: React.FC<ObjectsPanelProps> = ({
                                   {kf.Rotation !== undefined && (
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                        <span style={{ fontSize: 10, color: colors.muted }}>Rotation (deg)</span>
+                                        <span style={{ fontSize: 10, color: colors.muted }}>Rotation</span>
                                         <button
                                           onClick={() => commitKfField(objIndex, trackIndex, kfIndex, ['Rotation'], undefined)}
                                           disabled={disabled}
@@ -726,33 +710,15 @@ export const ObjectsPanel: React.FC<ObjectsPanelProps> = ({
                                       </div>
                                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
                                         {(['x', 'y', 'z'] as const).map((axis) => (
-                                          <label key={axis} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: colors.muted }}>
-                                            {axis}
-                                            <input
-                                              type="number"
-                                              step="any"
-                                              defaultValue={kfRot[axis]}
-                                              key={`kfrot-${kfKey}-${axis}-${kfRot[axis]}`}
-                                              disabled={disabled}
-                                              onBlur={(e) => {
-                                                const parsed = parseFloat(e.target.value);
-                                                if (!Number.isFinite(parsed)) {
-                                                  e.target.value = String(kfRot[axis]);
-                                                  return;
-                                                }
-                                                if (parsed !== kfRot[axis]) {
-                                                  commitKfField(objIndex, trackIndex, kfIndex, ['Rotation'], {
-                                                    ...kfRot,
-                                                    [axis]: parsed,
-                                                  });
-                                                }
-                                              }}
-                                              onKeyDown={(e) => {
-                                                if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                                              }}
-                                              style={labelInputStyle(colors, disabled)}
-                                            />
-                                          </label>
+                                          <RotationBox
+                                            key={axis}
+                                            axis={axis}
+                                            value={kfRot[axis]}
+                                            disabled={disabled}
+                                            colors={colors}
+                                            onPreview={(deg) => previewKfField(objIndex, trackIndex, kfIndex, ['Rotation'], { ...kfRot, [axis]: deg })}
+                                            onCommit={(deg) => commitKfField(objIndex, trackIndex, kfIndex, ['Rotation'], { ...kfRot, [axis]: deg })}
+                                          />
                                         ))}
                                       </div>
                                     </div>
