@@ -138,7 +138,7 @@ Clips:
     Prefix: dot
     Frames: [1]
     Playback: Loop
-
+StartSequence: intro
 Modifiers:
   Float:
     Type: Sequence
