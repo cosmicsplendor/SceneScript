@@ -218,9 +218,9 @@ const lightHighlightStyle = HighlightStyle.define([
 const buildEditorTheme = (palette: Palette, dark: boolean) =>
   EditorView.theme(
     {
-      '&': { backgroundColor: palette.editorBg, color: palette.editorText, height: '100%' },
+      '&': { backgroundColor: palette.editorBg, color: palette.editorText, height: '100%', userSelect: 'text', WebkitUserSelect: 'text' },
       '.cm-scroller': { fontFamily: 'Consolas, Monaco, monospace', fontSize: '13px', lineHeight: '1.55', overflow: 'auto' },
-      '.cm-content': { padding: '10px 0', caretColor: palette.text },
+      '.cm-content': { padding: '10px 0', caretColor: palette.text, userSelect: 'text', WebkitUserSelect: 'text' },
       '.cm-gutters': { backgroundColor: palette.editorBg, color: palette.muted, border: 'none', borderRight: `1px solid ${palette.border}` },
       '.cm-activeLine': { backgroundColor: dark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.035)' },
       '.cm-activeLineGutter': { backgroundColor: dark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.05)', color: palette.text },
@@ -308,7 +308,7 @@ const CodeEditor: React.FC<{
     }
   }, [value]);
 
-  return <div ref={hostRef} style={{ flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden' }} />;
+  return <div ref={hostRef} style={{ flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden', userSelect: 'text', WebkitUserSelect: 'text' }} />;
 };
 
 const EditorApp = () => {
@@ -443,7 +443,7 @@ const EditorApp = () => {
   };
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '42% 58%', height: '100vh', background: c.appBg, color: c.text }}>
+    <div style={{ display: 'grid', gridTemplateColumns: '42% 58%', height: '100vh', background: c.appBg, color: c.text, userSelect: 'none', WebkitUserSelect: 'none' }}>
       <section style={{ display: 'flex', flexDirection: 'column', minWidth: 0, borderRight: `1px solid ${c.border}` }}>
         <header style={{ height: 44, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 12px', borderBottom: `1px solid ${c.border}` }}>
           <strong>animation.yaml</strong>
