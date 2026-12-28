@@ -166,7 +166,7 @@ Sequence:
         "0":
           x: 0
           y: 0
-          z: 1000
+          z: 0
           fov: 120
     Objects:
       - ID: example
@@ -175,7 +175,7 @@ Sequence:
           pos:
             x: 0
             y: 0
-            z: 1000
+            z: 0
           scale: 1
         Keyframes:
           - Time: 0
