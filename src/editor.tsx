@@ -443,8 +443,8 @@ const EditorApp = () => {
   };
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '42% 58%', height: '100vh', background: c.appBg, color: c.text, userSelect: 'none', WebkitUserSelect: 'none' }}>
-      <section style={{ display: 'flex', flexDirection: 'column', minWidth: 0, borderRight: `1px solid ${c.border}` }}>
+    <div style={{ display: 'grid', gridTemplateColumns: '42% 58%', gridTemplateRows: '100vh', height: '100vh', overflow: 'hidden', background: c.appBg, color: c.text, userSelect: 'none', WebkitUserSelect: 'none' }}>
+      <section style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, overflow: 'hidden', borderRight: `1px solid ${c.border}` }}>
         <header style={{ height: 44, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 12px', borderBottom: `1px solid ${c.border}` }}>
           <strong>animation.yaml</strong>
           <button onClick={reset} style={{ color: c.buttonText, background: c.buttonBg, border: `1px solid ${c.buttonBorder}`, borderRadius: 4, padding: '5px 8px' }}>
